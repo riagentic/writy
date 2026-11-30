@@ -87,7 +87,7 @@ function units(v: pmView.EditorView): Unit[] {
   const take = (k: Kid) => {
     const n = k.node;
     if (SKIP.has(n.type.name)) return;
-    if (OPEN.has(n.type.name) && n.childCount) return k.kids().forEach(take);
+    if (OPEN.has(n.type.name) && n.childCount && n.attrs.class !== "figure") return k.kids().forEach(take);
     const unit: Unit = { pos: k.pos, node: n, dom: k.dom, force };
     out.push(unit);
     force = n.type.name === "page_break";

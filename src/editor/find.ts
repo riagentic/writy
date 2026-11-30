@@ -25,6 +25,10 @@ export function compile(q: Query): RegExp | null {
   }
 }
 
+const ATOM = "￼";
+/** A textblock's text; inline atoms count as one U+FFFC char, so offsets in it are offsets in the block. */
+const textOf = (n: M.Node): string => n.textBetween(0, n.content.size, "", ATOM);
+
 /** All matches inside textblocks (never across blocks) and inside sheet cells, in document order. */
 export function search(d: M.Node, q: Query): Match[] {
   const re = compile(q);
@@ -40,16 +44,7 @@ export function search(d: M.Node, q: Query): Match[] {
       return false;
     }
     if (!n.isTextblock) return true;
-    // Map text offsets to doc positions; inline atoms count as one U+FFFC char.
-    let text = "";
-    const at: number[] = [];
-    n.forEach((c, off) => {
-      const s = c.isText ? c.text! : "￼";
-      for (let i = 0; i < s.length; i++) at.push(pos + 1 + off + i);
-      text += s;
-    });
-    at.push(pos + 1 + n.content.size);
-    for (const m of text.matchAll(re)) if (m[0].length) out.push({ from: at[m.index!], to: at[m.index! + m[0].length] });
+    for (const m of textOf(n).matchAll(re)) if (m[0].length) out.push({ from: pos + 1 + m.index!, to: pos + 1 + m.index! + m[0].length });
     return false;
   });
   return out;
@@ -126,17 +121,31 @@ function replaceCells(rows: string[][], hits: NonNullable<Match["cell"]>[], q: Q
   const out = rows.map((r) => [...r]);
   for (const h of [...hits].sort((a, b) => a.r - b.r || a.c - b.c || b.at - a.at)) {
     const v = out[h.r][h.c];
-    out[h.r][h.c] = v.slice(0, h.at) + replacement(q, v.slice(h.at, h.at + h.len), rep) + v.slice(h.at + h.len);
+    out[h.r][h.c] = v.slice(0, h.at) + replacement(q, rows[h.r][h.c], h.at, h.len, rep) + v.slice(h.at + h.len);
   }
   return out;
 }
 
-/** Expand $1… groups for regex queries; literal otherwise. */
-function replacement(q: Query, found: string, rep: string): string {
+/** What replaces the match at `at` of `text`: $1… groups expanded for regex queries (matched in place, so look-arounds hold); literal otherwise. */
+function replacement(q: Query, text: string, at: number, len: number, rep: string): string {
   if (!q.regex) return rep;
-  const re = compile({ ...q, word: false })!;
-  re.lastIndex = 0;
-  return found.replace(re, rep);
+  const re = new RegExp(compile(q)!, "y" + (q.caseSensitive ? "u" : "iu"));
+  re.lastIndex = at;
+  const out = text.replace(re, rep);
+  return out.slice(at, out.length - (text.length - at - len));
+}
+
+/** Replace a text match. Pictures, notes … inside it stay: where the replacement repeats them ($&), else after it. Returns the new length. */
+function replaceText(tr: state.Transaction, d: M.Node, m: Match, q: Query, rep: string): number {
+  const $from = d.resolve(m.from);
+  const marks = $from.marksAcross(d.resolve(m.to)) ?? [];
+  const atoms: M.Node[] = [];
+  d.nodesBetween(m.from, m.to, (n) => void (n.isInline && !n.isText && atoms.push(n)));
+  const text = replacement(q, textOf($from.parent), $from.parentOffset, m.to - m.from, rep);
+  const nodes = (atoms.length ? text.split(ATOM) : [text]).flatMap((s, i) => [...(i ? atoms.splice(0, 1) : []), ...(s ? [d.type.schema.text(s, marks)] : [])]);
+  nodes.push(...atoms);
+  tr.replaceWith(m.from, m.to, nodes);
+  return nodes.reduce((l, n) => l + n.nodeSize, 0);
 }
 
 /** Replace the current (highlighted) match, then move to the next one. */
@@ -144,17 +153,20 @@ export function replaceOne(v: V, rep: string): void {
   const { q, matches, cur } = findState(v.state);
   const m = matches[cur];
   if (!m) return;
-  if (m.cell) {
-    const n = v.state.doc.nodeAt(m.from)!;
-    v.dispatch(v.state.tr.setNodeMarkup(m.from, null, { ...n.attrs, rows: replaceCells(n.attrs.rows, [m.cell], q, rep) }));
-    return go(v, findState(v.state).cur);
-  }
-  const text = replacement(q, v.state.doc.textBetween(m.from, m.to), rep);
   const tr = v.state.tr;
-  if (text) tr.replaceWith(m.from, m.to, v.state.schema.text(text, v.state.doc.resolve(m.from).marksAcross(v.state.doc.resolve(m.to)) ?? []));
-  else tr.delete(m.from, m.to);
+  let past: (x: Match) => boolean; // matches after the replacement, so "cat" → "cats" is not found again
+  if (m.cell) {
+    const n = v.state.doc.nodeAt(m.from)!, { r, c, at, len } = m.cell;
+    const rows = replaceCells(n.attrs.rows, [m.cell], q, rep);
+    const end = at + len + rows[r][c].length - n.attrs.rows[r][c].length;
+    tr.setNodeMarkup(m.from, null, { ...n.attrs, rows });
+    past = (x) => x.from > m.from || (x.from === m.from && !!x.cell && (x.cell.r - r || x.cell.c - c || x.cell.at - end) >= 0);
+  } else {
+    const end = m.from + replaceText(tr, v.state.doc, m, q, rep);
+    past = (x) => x.from >= end;
+  }
   v.dispatch(tr);
-  go(v, findState(v.state).cur);
+  go(v, Math.max(0, findState(v.state).matches.findIndex(past)));
 }
 
 /** Replace every match in one undo step. Returns the count. */
@@ -168,11 +180,7 @@ export function replaceAll(v: V, rep: string): number {
     tr.setNodeMarkup(from, null, { ...n.attrs, rows: replaceCells(n.attrs.rows, hits, q, rep) });
   }
   for (const m of [...matches].reverse()) {
-    if (m.cell) continue;
-    const text = replacement(q, v.state.doc.textBetween(m.from, m.to), rep);
-    const marks = v.state.doc.resolve(m.from).marksAcross(v.state.doc.resolve(m.to)) ?? [];
-    if (text) tr.replaceWith(m.from, m.to, v.state.schema.text(text, marks));
-    else tr.delete(m.from, m.to);
+    if (!m.cell) replaceText(tr, v.state.doc, m, q, rep);
   }
   if (matches.length) v.dispatch(tr);
   return matches.length;

@@ -8,12 +8,13 @@ const { wrappingInputRule, textblockTypeInputRule, InputRule, smartQuotes, ellip
 const N = schema.nodes;
 const Mk = schema.marks;
 
-/** "**bold**" / "*italic*" / "`code`" typed → marks (like Word autoformat). */
+/** "**bold**" / "*italic*" / "`code`" typed → marks (like Word autoformat); only the delimiters go, what is between them stays as it is. */
 function markRule(re: RegExp, mark: typeof Mk.strong) {
   return new InputRule(re, (st, m, start, end) => {
-    const tr = st.tr.delete(start, end).insertText(m[1], start);
+    const d = (m[0].length - m[1].length) / 2, close = start + d + m[1].length;
+    const tr = st.tr.delete(close, end).delete(start, start + d);
     return tr.addMark(start, start + m[1].length, mark.create()).removeStoredMark(mark);
-  });
+  }, { inCodeMark: false });
 }
 
 /** A typed web address becomes a link when the space after it is typed (Word); trailing punctuation stays text. */
@@ -22,6 +23,16 @@ const autolink = new InputRule(/(?:^|[\s(])((?:https?:\/\/|www\.)[^\s]*[^\s.,;:!
   if (st.doc.resolve(from).parent.type.spec.code || st.doc.rangeHasMark(from, to, Mk.link)) return null;
   const href = m[1].startsWith("www.") ? `https://${m[1]}` : m[1];
   return st.tr.addMark(from, to, Mk.link.create({ href })).insertText(m[3], end).removeStoredMark(Mk.link);
+});
+
+/** "[ ] " / "[x] " at the start of a paragraph → a checklist item. */
+const taskRule = new InputRule(/^\s*\[( |x)\]\s$/, (st, m, start, end) => {
+  const tr = st.tr.delete(start, end);
+  const range = tr.doc.resolve(start).blockRange();
+  if (!range?.parent.canReplaceWith(range.startIndex, range.endIndex, N.bullet_list)) return null;
+  tr.wrap(range, [{ type: N.bullet_list, attrs: { task: true } }, { type: N.list_item, attrs: { checked: m[1] === "x" } }]);
+  const before = tr.doc.resolve(range.start).nodeBefore;
+  return before?.type === N.bullet_list && before.attrs.task ? tr.join(range.start) : tr;
 });
 
 export function rules() {
@@ -36,11 +47,11 @@ export function rules() {
       wrappingInputRule(/^\s*>\s$/, N.blockquote),
       wrappingInputRule(/^(\d+)\.\s$/, N.ordered_list, (m) => ({ start: +m[1] }), (m, n) => n.childCount + n.attrs.start === +m[1]),
       wrappingInputRule(/^\s*([-+*])\s$/, N.bullet_list),
-      wrappingInputRule(/^\s*\[( |x)\]\s$/, N.bullet_list, () => ({ task: true })),
+      taskRule,
       textblockTypeInputRule(/^```([\w+#.-]*)\s$/, N.code_block, (m) => ({ lang: m[1] ?? "" })), // ```js + space
       textblockTypeInputRule(/^(#{1,6})\s$/, N.heading, (m) => ({ level: m[1].length })),
       markRule(/\*\*([^*]+)\*\*$/, Mk.strong),
-      markRule(/(?:^|[^*])\*([^*\s][^*]*)\*$/, Mk.em),
+      markRule(/(?<!\*)\*([^*\s][^*]*)\*$/, Mk.em),
       markRule(/`([^`]+)`$/, Mk.code),
       autolink,
     ],
@@ -121,11 +132,17 @@ const codeIndent = (out: boolean): Cmd => (st, dispatch) => {
   return true;
 };
 
+/** Every node in the selection; a cell selection is one range per cell. `from` / `to` = the node's part inside the selection. */
+export function eachSelected(st: S.EditorState, f: (n: M.Node, pos: number, from: number, to: number) => boolean | void): void {
+  for (const { $from, $to } of st.selection.ranges) {
+    st.doc.nodesBetween($from.pos, $to.pos, (n, pos) => f(n, pos, Math.max(pos, $from.pos), Math.min(pos + n.nodeSize, $to.pos)));
+  }
+}
+
 /** Set (or clear) a Djot attribute on every textblock in the selection. */
 export const setBlockAttr = (key: string, value: string): Cmd => (st, dispatch) => {
-  const { from, to } = st.selection;
   const tr = st.tr;
-  st.doc.nodesBetween(from, to, (n, pos) => {
+  eachSelected(st, (n, pos) => {
     if (!n.isTextblock || !("a" in n.attrs)) return true;
     const a: Record<string, string> = { ...n.attrs.a };
     if (value) a[key] = value;
@@ -186,19 +203,19 @@ export const isPlain = (m: M.Mark, type: M.MarkType): boolean => m.type === type
 
 /** Underline / strikethrough on or off, never touching tracked insertions and deletions of the same mark type. */
 export const togglePlain = (type: M.MarkType): Cmd => (st, dispatch) => {
-  const { empty, from, to, $from } = st.selection;
+  const { empty, ranges, $from } = st.selection;
   if (empty) {
     const cur = (st.storedMarks ?? $from.marks()).find((m) => isPlain(m, type));
     dispatch?.(cur ? st.tr.removeStoredMark(cur) : st.tr.addStoredMark(type.create()));
     return true;
   }
   let all = true;
-  st.doc.nodesBetween(from, to, (n) => void (n.isText && !n.marks.some((m) => isPlain(m, type)) && (all = false)));
+  eachSelected(st, (n) => void (n.isText && !n.marks.some((m) => isPlain(m, type)) && (all = false)));
   const tr = st.tr;
-  if (!all) tr.addMark(from, to, type.create());
+  if (!all) ranges.forEach((r) => tr.addMark(r.$from.pos, r.$to.pos, type.create()));
   else {
-    st.doc.nodesBetween(from, to, (n, pos) => {
-      if (n.isText) { for (const m of n.marks.filter((m) => isPlain(m, type))) tr.removeMark(Math.max(pos, from), Math.min(pos + n.nodeSize, to), m); }
+    eachSelected(st, (n, _pos, from, to) => {
+      if (n.isText) { for (const m of n.marks.filter((m) => isPlain(m, type))) tr.removeMark(from, to, m); }
     });
   }
   dispatch?.(tr.scrollIntoView());
@@ -292,7 +309,7 @@ class StyledTable extends tables.TableView {
     this.table.className = domAttrs(node.attrs.a).class ?? ""; // the class only: the view owns the table's inline width
     this.cap.textContent = String(node.attrs.caption ?? "");
     if (!this.cap.textContent) this.cap.remove();
-    else if (this.cap.parentNode !== this.table) this.table.prepend(this.cap);
+    else if (this.cap.parentNode !== this.table) this.colgroup.after(this.cap); // column resizing wants the colgroup first
     // `{width=60%}` and `widths="30%,70%"`: what the file asks for (as in the saved file); columns resized here (px) win
     if (!this.table.style.width && node.attrs.a?.width) this.table.style.width = String(node.attrs.a.width);
     const ws = String(node.attrs.a?.widths ?? "").split(",").map((w) => w.trim());

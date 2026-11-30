@@ -13,6 +13,14 @@ const NUM = /^[-+]?\d+(\.\d+)?$/;
 /** Keep the case style of the example ("JAN", "jan", "Jan"). */
 const likeCase = (word: string, ex: string) => ex === ex.toUpperCase() ? word.toUpperCase() : ex === ex.toLowerCase() ? word.toLowerCase() : word;
 
+const DATE = /^(\d{1,4}([.\/-])\d{1,2}\2\d{1,4}|\d{1,2}(:\d{2}){1,2})$/;
+
+/** Days since 1970 of a real yyyy-mm-dd date, else null. */
+const isoDay = (s: string): number | null => {
+  const t = /^\d{4}-\d{2}-\d{2}$/.test(s.trim()) ? Date.parse(s.trim()) : NaN;
+  return Number.isNaN(t) ? null : t / 864e5;
+};
+
 /** Decimals as typed, so 0.1 + 0.2 shows 0.3 and 1.50 stays 1.50 style. */
 const places = (s: string) => s.split(".")[1]?.length ?? 0;
 
@@ -40,8 +48,14 @@ export function fillSeries(src: string[], n: number, dr: number, dc: number): st
     const p = Math.max(...src.map((v) => places(v.trim())));
     return Array.from({ length: n }, (_, i) => (xs[k - 1] + d * (i + 1)).toFixed(p));
   }
+  // dates (2026-01-30): one day, or the last step, further; other dates and times repeat
+  const days = src.map(isoDay);
+  if (days.every((d) => d !== null)) {
+    const d = k > 1 ? days[k - 1]! - days[k - 2]! : 1;
+    return Array.from({ length: n }, (_, i) => new Date((days[k - 1]! + d * (i + 1)) * 864e5).toISOString().slice(0, 10));
+  }
   // text ending in a number: "Item 1" → "Item 2"
-  const tail = src.map((v) => (v.startsWith("=") ? null : /^(.*?)(\d+)$/.exec(v)));
+  const tail = src.map((v) => (v.startsWith("=") || DATE.test(v.trim()) ? null : /^(.*?)(\d+)$/.exec(v)));
   if (tail.every((m) => m && m[1] === tail[0]![1])) {
     const nums = tail.map((m) => +m![2]);
     const d = k > 1 ? nums[k - 1] - nums[k - 2] : 1;

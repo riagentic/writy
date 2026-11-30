@@ -18,3 +18,20 @@ Deno.test("template invoice: totals are computed on save", () => {
   const html = fileBuild(djotParse(templates().find((t) => t.id === "invoice")!.src), []);
   assertStringIncludes(html, "[980.00]{calc=");
 });
+
+Deno.test("templates carry the local date", () => {
+  const D = Date;
+  // the machine's own zone: just after and just before midnight, one of which is another day in UTC (except in UTC itself)
+  for (const at of [new D(2026, 10, 30, 0, 5), new D(2026, 10, 30, 23, 55)]) {
+    globalThis.Date = class extends D {
+      constructor() {
+        super(at);
+      }
+    } as DateConstructor;
+    try {
+      assertStringIncludes(templates().find((t) => t.id === "notes")!.src, "2026-11-30");
+    } finally {
+      globalThis.Date = D;
+    }
+  }
+});

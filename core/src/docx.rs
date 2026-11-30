@@ -3,7 +3,7 @@
 use crate::ast::{Attrs, Node};
 use crate::html::Att;
 use crate::imp::{self, Cell, Imported, ListPara, Run, Style};
-use crate::xml::{self, El};
+use crate::xml::El;
 use std::collections::HashMap;
 use std::io::Read;
 
@@ -26,7 +26,8 @@ struct StyleInfo {
 struct Ctx {
     rels: HashMap<String, (String, String)>, // id → (type, target)
     styles: HashMap<String, StyleInfo>,
-    nums: HashMap<String, Vec<Num>>, // numId → levels
+    nums: HashMap<String, Vec<Num>>,   // numId → levels
+    counts: HashMap<String, Vec<u64>>, // numId → items so far, per level (a list goes on after a paragraph between its items)
     files: HashMap<String, Vec<u8>>,
     atts: Vec<Att>,
     att_of: HashMap<String, String>,
@@ -36,20 +37,26 @@ struct Ctx {
     def_font: Option<String>,
 }
 
-pub(crate) fn zip_files(bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
+/// Decompressed size a document may have (zip bombs).
+pub const MAX_UNZIPPED: u64 = 512 << 20;
+
+pub fn zip_files(bytes: &[u8], max: u64) -> Result<HashMap<String, Vec<u8>>, String> {
     let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("not a DOCX/ODT package: {e}"))?;
     let mut out = HashMap::new();
+    let mut left = max;
     for i in 0..z.len() {
-        let mut f = z.by_index(i).map_err(|e| e.to_string())?;
+        let f = z.by_index(i).map_err(|e| e.to_string())?;
         let mut b = vec![];
-        f.read_to_end(&mut b).map_err(|e| e.to_string())?;
-        out.insert(f.name().to_string(), b);
+        let name = f.name().to_string();
+        f.take(left + 1).read_to_end(&mut b).map_err(|e| e.to_string())?;
+        left = left.checked_sub(b.len() as u64).ok_or_else(|| format!("the document unpacks to more than {} MB", max >> 20))?;
+        out.insert(name, b);
     }
     Ok(out)
 }
 
 fn xml_of(files: &HashMap<String, Vec<u8>>, name: &str) -> Option<El> {
-    files.get(name).and_then(|b| xml::parse(&String::from_utf8_lossy(b)).ok())
+    files.get(name).and_then(|b| imp::xml(&String::from_utf8_lossy(b)).ok())
 }
 
 const EMU_PER_MM: f64 = 36000.0;
@@ -107,7 +114,8 @@ impl Ctx {
         self.style_chain(style).iter().find_map(|s| s.num.clone()).filter(|(id, _)| id != "0")
     }
 
-    fn marker(&self, num: &str, lvl: usize) -> (String, u64) {
+    /// Marker and number of the next item of this list.
+    fn marker(&mut self, num: &str, lvl: usize) -> (String, u64) {
         let l = self.nums.get(num).and_then(|v| v.get(lvl));
         let fmt = l.map(|l| l.fmt.as_str()).unwrap_or("bullet");
         let start = l.map(|l| l.start).unwrap_or(1);
@@ -119,7 +127,10 @@ impl Ctx {
             "upperRoman" => "I.",
             _ => "-",
         };
-        (m.into(), start)
+        let n = self.counts.entry(num.into()).or_default();
+        n.resize(lvl + 1, 0); // deeper levels start over
+        n[lvl] += 1;
+        (m.into(), if m == "-" { start } else { start.saturating_add(n[lvl] - 1) })
     }
 
     fn media(&mut self, rid: &str) -> Option<String> {
@@ -137,8 +148,9 @@ impl Ctx {
 }
 
 pub fn import(bytes: &[u8]) -> Result<Imported, String> {
-    let files = zip_files(bytes)?;
-    let doc = xml_of(&files, "word/document.xml").ok_or("word/document.xml missing — not a Word document")?;
+    let files = zip_files(bytes, MAX_UNZIPPED)?;
+    let doc = files.get("word/document.xml").ok_or("word/document.xml missing — not a Word document")?;
+    let doc = imp::xml(&String::from_utf8_lossy(doc))?;
     let mut rels = HashMap::new();
     if let Some(r) = xml_of(&files, "word/_rels/document.xml.rels") {
         for e in r.children("Relationship") {
@@ -149,6 +161,7 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
         rels,
         styles: HashMap::new(),
         nums: HashMap::new(),
+        counts: HashMap::new(),
         files: HashMap::new(),
         atts: vec![],
         att_of: HashMap::new(),
@@ -266,7 +279,7 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
         out.insert(0, m);
     }
     out.extend(std::mem::take(&mut ctx.notes));
-    Ok(Imported { doc: Node::Doc { a: Attrs::new(), c: out }, atts: ctx.atts })
+    Ok(Imported { doc: imp::cap_depth(Node::Doc { a: Attrs::new(), c: out }), atts: ctx.atts })
 }
 
 /// Header/footer text with PAGE / NUMPAGES fields as {page} / {pages}.
@@ -375,6 +388,7 @@ fn blocks(ctx: &mut Ctx, parent: &El) -> Vec<Node> {
                         pend = Pending::Code(vec![line]);
                     }
                 } else if let Some((num, lvl)) = list {
+                    let lvl = lvl.min(8); // Word has nine levels
                     let (marker, start) = ctx.marker(&num, lvl);
                     let item = ListPara { level: lvl, marker, start, block: para_or_nbsp(a, inl) };
                     if let Pending::List(v) = &mut pend {
@@ -426,10 +440,35 @@ fn blocks(ctx: &mut Ctx, parent: &El) -> Vec<Node> {
                 flush(&mut pend, &mut out);
                 out.extend(blocks(ctx, e));
             }
+            "mc:AlternateContent" => {
+                flush(&mut pend, &mut out);
+                if let Some(c) = alternate(e) {
+                    out.extend(blocks(ctx, c));
+                }
+            }
             _ => {}
         }
     }
     flush(&mut pend, &mut out);
+    out
+}
+
+/// The branch of `mc:AlternateContent` this importer can read.
+fn alternate(e: &El) -> Option<&El> {
+    let choice = e.child("mc:Choice").filter(|c| ["w:txbxContent", "a:blip", "w:t", "m:oMath"].iter().any(|n| c.find(n).is_some()));
+    choice.or_else(|| e.child("mc:Fallback"))
+}
+
+/// Children with this name, also inside content controls and tracked or custom-XML wrappers.
+fn unwrapped<'a>(e: &'a El, name: &str) -> Vec<&'a El> {
+    let mut out = vec![];
+    for k in e.els() {
+        if k.name == name {
+            out.push(k);
+        } else if matches!(k.name.as_str(), "w:sdt" | "w:sdtContent" | "w:customXml" | "w:ins" | "w:moveTo") {
+            out.extend(unwrapped(k, name));
+        }
+    }
     out
 }
 
@@ -581,7 +620,9 @@ fn walk_runs(ctx: &mut Ctx, e: &El, rc: &mut RunCtx, runs: &mut Vec<Run>, extra:
                 if let Some(l) = &rc.field_link {
                     st.link = Some(l.clone());
                 }
-                for x in k.els() {
+                let parts =
+                    k.els().flat_map(|x| if x.name == "mc:AlternateContent" { alternate(x).map(|a| a.els().collect()).unwrap_or_default() } else { vec![x] });
+                for x in parts {
                     match x.name.as_str() {
                         "w:t" | "w:delText" if rc.field != 1 => runs.push(Run::Text(x.text(), st.clone())),
                         "w:tab" => runs.push(Run::Text("\t".into(), st.clone())),
@@ -618,7 +659,9 @@ fn walk_runs(ctx: &mut Ctx, e: &El, rc: &mut RunCtx, runs: &mut Vec<Run>, extra:
                         }
                         "w:drawing" => drawing(ctx, x, &st, runs, extra),
                         "w:pict" | "w:object" => {
-                            if let Some(id) = x.find("v:imagedata").and_then(|i| i.attr("r:id"))
+                            if let Some(tx) = x.find("w:txbxContent") {
+                                text_box(ctx, tx, extra);
+                            } else if let Some(id) = x.find("v:imagedata").and_then(|i| i.attr("r:id"))
                                 && let Some(name) = ctx.media(id)
                             {
                                 runs.push(Run::Node(Node::Image { a: Attrs::new(), src: format!("#att:{name}"), c: vec![] }, st.clone()));
@@ -668,6 +711,11 @@ fn walk_runs(ctx: &mut Ctx, e: &El, rc: &mut RunCtx, runs: &mut Vec<Run>, extra:
             "m:oMathPara" | "m:oMath" => {
                 runs.push(Run::Node(Node::Math { display: k.name == "m:oMathPara", s: omml(k) }, rc.style.clone()));
             }
+            "mc:AlternateContent" => {
+                if let Some(c) = alternate(k) {
+                    walk_runs(ctx, c, rc, runs, extra, breaks);
+                }
+            }
             "w:smartTag" | "w:customXml" | "w:sdt" | "w:sdtContent" | "w:bdo" | "w:dir" => walk_runs(ctx, k, rc, runs, extra, breaks),
             _ => {}
         }
@@ -690,15 +738,19 @@ fn omml(e: &El) -> String {
     s
 }
 
+fn text_box(ctx: &mut Ctx, tx: &El, extra: &mut Vec<Node>) {
+    let c = blocks(ctx, tx);
+    if !c.is_empty() {
+        extra.push(Node::Div { a: Attrs::new(), class: "textbox".into(), c });
+    }
+}
+
 fn drawing(ctx: &mut Ctx, d: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut Vec<Node>) {
     let holder = d.child("wp:inline").or_else(|| d.child("wp:anchor"));
     let Some(h) = holder else { return };
     // text boxes become a side box after the paragraph
     if let Some(tx) = h.find("w:txbxContent") {
-        let c = blocks(ctx, tx);
-        if !c.is_empty() {
-            extra.push(Node::Div { a: Attrs::new(), class: "textbox".into(), c });
-        }
+        text_box(ctx, tx, extra);
         return;
     }
     let Some(id) = h.find("a:blip").and_then(|b| b.attr("r:embed")) else {
@@ -731,10 +783,11 @@ fn table(ctx: &mut Ctx, t: &El) -> Node {
     let widths: Vec<String> = if grid.len() > 1 && total > 0.0 { grid.iter().map(|w| format!("{:.0}%", w / total * 100.0)).collect() } else { vec![] };
     // rows of (grid column, cell)
     let mut rows: Vec<Vec<(usize, Cell, bool)>> = vec![]; // bool = vMerge continue
-    for tr in t.children("w:tr") {
+    for tr in unwrapped(t, "w:tr") {
+        let cells = unwrapped(tr, "w:tc");
         let head = tr.child("w:trPr").is_some_and(|p| on(p.child("w:tblHeader")))
-            || (tr.children("w:tc").count() > 0
-                && tr.children("w:tc").all(|tc| {
+            || (!cells.is_empty()
+                && cells.iter().all(|tc| {
                     tc.children("w:p").all(|p| {
                         let st = p.child("w:pPr").and_then(|x| x.val("w:pStyle", "w:val")).unwrap_or("");
                         ctx.style_named(st, |n| n.contains("table heading"))
@@ -742,7 +795,7 @@ fn table(ctx: &mut Ctx, t: &El) -> Node {
                 }));
         let mut col = 0;
         let mut row = vec![];
-        for tc in tr.children("w:tc") {
+        for tc in cells {
             let pr = tc.child("w:tcPr");
             let span = pr.and_then(|p| p.val("w:gridSpan", "w:val")).and_then(|v| v.parse().ok()).unwrap_or(1usize);
             let vm = pr.and_then(|p| p.child("w:vMerge"));

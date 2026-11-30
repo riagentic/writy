@@ -31,6 +31,18 @@ Deno.test("insert / delete columns, functions are not references", () => {
   assertEquals(shiftRefs("=A1", "S", del), "=#REF!");
 });
 
+Deno.test("ranges: the end is on the start's sheet; a range deleted whole is #REF!", () => {
+  const ins = { sheet: "S", axis: "row" as const, at: 0, count: 1 };
+  assertEquals(shiftRefs("=SUM(S!A1:A5)+A1", "T", ins), "=SUM(S!A2:A6)+A1");
+  assertEquals(shiftRefs("=SUM(S!A1:A5)+A1", "T", { ...ins, sheet: "T" }), "=SUM(S!A1:A5)+A2");
+  assertEquals(shiftRange("S!A1:C5", "T", { ...ins, at: 2 }), "S!A1:C6");
+  assertEquals(renameRefs("=SUM(S!A1:A5)", "S", "My data"), "=SUM('My data'!A1:A5)");
+  const del = { sheet: "S", axis: "row" as const, at: 1, count: -2 };
+  assertEquals(shiftRefs("=SUM(A2:A3)", "S", del), "=SUM(#REF!)");
+  assertEquals(shiftRefs("=SUM(A1:A3)", "S", del), "=SUM(A1:A1)");
+  assertEquals(shiftRefs("=SUM(A3:A4)", "S", del), "=SUM(A2:A2)");
+});
+
 Deno.test("copy a formula: relative refs move, $ refs stay", () => {
   assertEquals(moveRefs("=B2*C2", 1, 0), "=B3*C3");
   assertEquals(moveRefs("=$B2*C$2+$D$1", 2, 1), "=$B4*D$2+$D$1");

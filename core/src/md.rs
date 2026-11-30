@@ -1,6 +1,7 @@
 //! Markdown (CommonMark + GFM) ⇄ XAST. Import is structural; export is lossy
 //! (spans, divs and attributes have no Markdown form).
 use crate::ast::{Attrs, Node, merge_str};
+use crate::{imp, write::fence};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 pub fn import(src: &str) -> Node {
@@ -16,6 +17,7 @@ pub fn import(src: &str) -> Node {
         | Options::ENABLE_SUBSCRIPT;
     let e = Vec::new;
     let mut stack: Vec<Node> = vec![Node::Doc { a: Attrs::new(), c: e() }];
+    let mut kept: Vec<bool> = vec![]; // per open tag: on the stack, or flattened into its parent
     let mut aligns: Vec<Alignment> = vec![];
     let mut col = 0usize;
     let mut notes = vec![];
@@ -105,30 +107,25 @@ pub fn import(src: &str) -> Node {
                     }
                     Tag::MetadataBlock(_) => Node::Raw { a: Attrs::new(), format: "meta".into(), s: String::new() },
                 };
-                stack.push(n);
+                let keep = match &n {
+                    Node::Item { .. } | Node::Term { .. } | Node::Dd { .. } => kept.last() != Some(&false),
+                    Node::Link { href, .. } if !imp::safe_link(href) => false,
+                    Node::Image { src, .. } if !imp::safe_media(src) => false,
+                    n => !imp::too_deep(n, stack.len()),
+                };
+                kept.push(keep);
+                if keep {
+                    stack.push(n);
+                }
             }
             Event::End(t) => {
+                if kept.pop() == Some(false) {
+                    continue;
+                }
                 let mut n = stack.pop().unwrap();
-                if let (TagEnd::Item, Node::Item { c, .. }) = (&t, &mut n) {
-                    // tight items hold inlines directly → wrap them in a paragraph
-                    if c.iter().any(Node::is_inline) {
-                        let mut out = vec![];
-                        let mut run = vec![];
-                        for k in c.drain(..) {
-                            if k.is_inline() {
-                                run.push(k);
-                            } else {
-                                if !run.is_empty() {
-                                    out.push(Node::para(std::mem::take(&mut run)));
-                                }
-                                out.push(k);
-                            }
-                        }
-                        if !run.is_empty() {
-                            out.push(Node::para(run));
-                        }
-                        *c = out;
-                    }
+                if let Node::Item { c, .. } | Node::Blockquote { c, .. } = &mut n {
+                    // tight items (and lists flattened into their parent) hold inlines directly → wrap them in a paragraph
+                    *c = imp::wrap_inlines(std::mem::take(c));
                 }
                 if let Node::List { c, tight, task, .. } = &mut n {
                     *tight = c.iter().all(|i| i.kids().len() <= 1 && matches!(i.kids().first(), None | Some(Node::Para { .. })));
@@ -283,7 +280,10 @@ fn block(n: &Node) -> String {
             out.join("\n")
         }
         Node::Div { c, .. } => blocks(c),
-        Node::Code { lang, s, .. } => format!("```{lang}\n{}```", if s.ends_with('\n') { s.clone() } else { format!("{s}\n") }),
+        Node::Code { lang, s, .. } => {
+            let f = fence('`', s, 3);
+            format!("{f}{lang}\n{}{f}", if s.ends_with('\n') { s.clone() } else { format!("{s}\n") })
+        }
         Node::Raw { format, s, .. } if format == "html" => s.trim_end().to_string(),
         Node::Raw { format, s, .. } if format == "sheet" => s.trim_end().to_string(),
         Node::Raw { format, s, .. } if format == "meta" => format!("---\n{}---", s),
@@ -305,37 +305,55 @@ fn esc(s: &str) -> String {
     o
 }
 
+/// Text at a line start that would open a list, a rule, a setext heading or a fence: its first mark is escaped.
+fn line_start(s: String) -> String {
+    let digits = s.chars().take_while(char::is_ascii_digit).count();
+    let rest = &s[digits..];
+    let mark = rest.starts_with(if digits > 0 { ['.', ')'] } else { ['-', '+'] }) && (rest.len() == 1 || rest[1..].starts_with(' '));
+    let line = digits == 0 && (rest.starts_with("---") || rest.starts_with('=') || rest.starts_with("~~~"));
+    if mark || line { format!("{}\\{rest}", &s[..digits]) } else { s }
+}
+
 fn inl(c: &[Node]) -> String {
-    c.iter()
-        .map(|n| match n {
-            Node::Str { s } => esc(s),
-            Node::Soft => "\n".into(),
-            Node::Hard => "\\\n".into(),
-            Node::Sym { s } => format!(":{s}:"),
-            Node::FnRef { label } => format!("[^{label}]"),
-            Node::Emph { c, .. } => format!("*{}*", inl(c)),
-            Node::Strong { c, .. } => format!("**{}**", inl(c)),
-            Node::Del { c, .. } => format!("~~{}~~", inl(c)),
-            Node::Mark { c, .. } => format!("<mark>{}</mark>", inl(c)),
-            Node::Ins { c, .. } => format!("<ins>{}</ins>", inl(c)),
-            Node::Sup { c, .. } => format!("<sup>{}</sup>", inl(c)),
-            Node::Sub { c, .. } => format!("<sub>{}</sub>", inl(c)),
-            Node::Span { c, .. } => inl(c),
-            Node::Link { href, c, .. } => format!("[{}]({})", inl(c), href.replace(' ', "%20")),
-            Node::Image { src, c, .. } => format!("![{}]({})", inl(c), src.replace(' ', "%20")),
-            Node::Verb { s, .. } => {
-                let f = if s.contains('`') { "``" } else { "`" };
-                format!("{f}{s}{f}")
+    let mut o = String::new();
+    for n in c {
+        let s = inl1(n);
+        let start = matches!(n, Node::Str { .. }) && (o.is_empty() || o.ends_with('\n'));
+        o.push_str(&if start { line_start(s) } else { s });
+    }
+    o
+}
+
+fn inl1(n: &Node) -> String {
+    match n {
+        Node::Str { s } => esc(s),
+        Node::Soft => "\n".into(),
+        Node::Hard => "\\\n".into(),
+        Node::Sym { s } => format!(":{s}:"),
+        Node::FnRef { label } => format!("[^{label}]"),
+        Node::Emph { c, .. } => format!("*{}*", inl(c)),
+        Node::Strong { c, .. } => format!("**{}**", inl(c)),
+        Node::Del { c, .. } => format!("~~{}~~", inl(c)),
+        Node::Mark { c, .. } => format!("<mark>{}</mark>", inl(c)),
+        Node::Ins { c, .. } => format!("<ins>{}</ins>", inl(c)),
+        Node::Sup { c, .. } => format!("<sup>{}</sup>", inl(c)),
+        Node::Sub { c, .. } => format!("<sub>{}</sub>", inl(c)),
+        Node::Span { c, .. } => inl(c),
+        Node::Link { href, c, .. } => format!("[{}]({})", inl(c), href.replace(' ', "%20")),
+        Node::Image { src, c, .. } => format!("![{}]({})", inl(c), src.replace(' ', "%20")),
+        Node::Verb { s, .. } => {
+            let f = fence('`', s, 1);
+            let pad = if s.starts_with('`') || s.ends_with('`') { " " } else { "" };
+            format!("{f}{pad}{s}{pad}{f}")
+        }
+        Node::Math { display, s } => {
+            if *display {
+                format!("$${s}$$")
+            } else {
+                format!("${s}$")
             }
-            Node::Math { display, s } => {
-                if *display {
-                    format!("$${s}$$")
-                } else {
-                    format!("${s}$")
-                }
-            }
-            Node::RawI { format, s } if format == "html" => s.clone(),
-            _ => String::new(),
-        })
-        .collect()
+        }
+        Node::RawI { format, s } if format == "html" => s.clone(),
+        _ => String::new(),
+    }
 }

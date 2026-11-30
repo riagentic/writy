@@ -3,8 +3,8 @@
 use crate::ast::{Attrs, Node};
 use crate::html::Att;
 use crate::imp::{self, Cell, Imported, Run, Style};
-use crate::xml::{self, El, X};
-use std::collections::HashMap;
+use crate::xml::{El, X};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default, Clone, Debug)]
 struct Props {
@@ -35,7 +35,9 @@ struct Ctx {
     att_of: HashMap<String, String>,
     notes: Vec<Node>,
     note_n: usize,
-    comments: Vec<Attrs>,
+    comments: Vec<(String, Attrs)>, // open comment ranges (office:name)
+    ranges: HashSet<String>,        // names of comments that have an end; the others mark a point
+    point: Option<Attrs>,           // point comment waiting for its text
     def_font: Option<String>,
     def_size: Option<String>,
 }
@@ -212,11 +214,11 @@ fn len_mm(v: &str) -> Option<f64> {
 }
 
 pub fn import(bytes: &[u8]) -> Result<Imported, String> {
-    let files = crate::docx::zip_files(bytes)?;
-    let parse = |n: &str| files.get(n).and_then(|b| xml::parse(&String::from_utf8_lossy(b)).ok());
-    let content = parse("content.xml").ok_or("content.xml missing — not an OpenDocument text")?;
-    let styles_x = parse("styles.xml");
-    let meta_x = parse("meta.xml");
+    let files = crate::docx::zip_files(bytes, crate::docx::MAX_UNZIPPED)?;
+    let parse = |n: &str| files.get(n).map(|b| imp::xml(&String::from_utf8_lossy(b)));
+    let content = parse("content.xml").ok_or("content.xml missing — not an OpenDocument text")??;
+    let styles_x = parse("styles.xml").and_then(Result::ok);
+    let meta_x = parse("meta.xml").and_then(Result::ok);
     let mut ctx = Ctx {
         styles: HashMap::new(),
         lists: HashMap::new(),
@@ -226,6 +228,8 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
         notes: vec![],
         note_n: 0,
         comments: vec![],
+        ranges: HashSet::new(),
+        point: None,
         def_font: None,
         def_size: None,
     };
@@ -241,6 +245,9 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
     read_styles(&content, &mut ctx.styles, &mut ctx.lists);
     ctx.files = files;
     let body = content.child("office:body").and_then(|b| b.child("office:text")).ok_or("office:text missing")?;
+    let mut ends = vec![];
+    body.find_all("office:annotation-end", &mut ends);
+    ctx.ranges = ends.iter().filter_map(|e| e.attr("office:name").map(String::from)).collect();
     let mut out = blocks(&mut ctx, body, None);
     let mut meta: Vec<(&str, String)> = vec![];
     if let Some(m) = meta_x.as_ref().and_then(|m| m.child("office:meta")) {
@@ -276,7 +283,7 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
         out.insert(0, m);
     }
     out.extend(std::mem::take(&mut ctx.notes));
-    Ok(Imported { doc: Node::Doc { a: Attrs::new(), c: out }, atts: ctx.atts })
+    Ok(Imported { doc: imp::cap_depth(Node::Doc { a: Attrs::new(), c: out }), atts: ctx.atts })
 }
 
 fn hf(e: &El) -> String {
@@ -388,7 +395,27 @@ fn blocks(ctx: &mut Ctx, parent: &El, list_style: Option<&str>) -> Vec<Node> {
                 flush(&mut out, &mut quote, &mut code);
                 out.push(table(ctx, e));
             }
-            "text:section" | "text:index-body" => {
+            n if n.starts_with("draw:") => {
+                // anchored to the page, outside any paragraph
+                flush(&mut out, &mut quote, &mut code);
+                let wrapper = El { name: "#".into(), attrs: vec![], kids: vec![X::El(e.clone())] };
+                let (mut runs, mut extra) = (vec![], vec![]);
+                walk_runs(ctx, &wrapper, &Style::default(), &mut runs, &mut extra);
+                let inl = trim(imp::inlines(&runs));
+                if !inl.is_empty() {
+                    out.push(Node::para(inl));
+                }
+                out.extend(extra);
+            }
+            "text:section"
+            | "text:index-body"
+            | "text:index-title"
+            | "text:illustration-index"
+            | "text:table-index"
+            | "text:object-index"
+            | "text:user-index"
+            | "text:alphabetical-index"
+            | "text:bibliography" => {
                 flush(&mut out, &mut quote, &mut code);
                 out.extend(blocks(ctx, e, list_style));
             }
@@ -445,8 +472,8 @@ fn walk_runs(ctx: &mut Ctx, e: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut
         let el = match k {
             X::Text(t) => {
                 let mut s = st.clone();
-                if let Some(c) = ctx.comments.last() {
-                    s.comment = Some(c.clone());
+                if let Some(c) = ctx.point.take().or_else(|| ctx.comments.last().map(|c| c.1.clone())) {
+                    s.comment = Some(c);
                 }
                 runs.push(Run::Text(t.replace('\n', " "), s));
                 continue;
@@ -463,7 +490,7 @@ fn walk_runs(ctx: &mut Ctx, e: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut
                 s.link = el.attr("xlink:href").map(String::from);
                 walk_runs(ctx, el, &s, runs, extra);
             }
-            "text:s" => runs.push(Run::Text(" ".repeat(el.attr("text:c").and_then(|v| v.parse().ok()).unwrap_or(1)), st.clone())),
+            "text:s" => runs.push(Run::Text(" ".repeat(el.attr("text:c").and_then(|v| v.parse().ok()).unwrap_or(1).min(1000)), st.clone())),
             "text:tab" => runs.push(Run::Text("\t".into(), st.clone())),
             "text:line-break" => runs.push(Run::Node(Node::Hard, st.clone())),
             "text:note" => {
@@ -483,10 +510,15 @@ fn walk_runs(ctx: &mut Ctx, e: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut
                 if let Some(d) = el.child("dc:date") {
                     a.insert("at".into(), d.text().chars().take(10).collect());
                 }
-                ctx.comments.push(a);
+                match (el.attr("office:name").filter(|n| ctx.ranges.contains(*n)), runs.last_mut()) {
+                    (Some(n), _) => ctx.comments.push((n.into(), a)),
+                    (None, Some(Run::Text(_, s))) => s.comment = Some(a),
+                    _ => ctx.point = Some(a),
+                }
             }
             "office:annotation-end" => {
-                ctx.comments.pop();
+                let name = el.attr("office:name").unwrap_or("");
+                ctx.comments.retain(|c| c.0 != name);
             }
             "draw:frame" => {
                 if let Some(img) = el.child("draw:image") {

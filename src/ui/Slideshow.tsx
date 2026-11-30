@@ -4,6 +4,7 @@ import type { JSX } from "aio";
 import { onCleanup, onMount, useLocal, useRef } from "aio/air";
 import { docCss, renderHtml } from "../core/index.ts";
 import { currentX, getView } from "../editor/session.ts";
+import { safeBody } from "../doc/safe.ts";
 import { allAtts } from "../editor/store.ts";
 import type { model as M } from "../vendor/pm.js";
 import { slideFrom, slideshow } from "./state.ts";
@@ -11,8 +12,7 @@ import { slideFrom, slideshow } from "./state.ts";
 type Slide = { html: string; notes: string };
 
 function slidesOf(html: string): Slide[] {
-  const box = document.createElement("div");
-  box.innerHTML = html;
+  const box = safeBody(html);
   const isNotes = (el: Element | null) => !!el?.classList.contains("notes") && el.tagName === "DIV";
   const explicit = [...box.querySelectorAll("section.jw-slide")].filter((s) => !s.parentElement?.closest("section.jw-slide"));
   if (explicit.length) {

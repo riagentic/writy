@@ -7,12 +7,13 @@ import { previewOpen } from "./state.ts";
 
 const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 /** Esc / Ctrl+F2 inside the frame closes the preview (the frame is sandboxed, so it can only post a message). */
+// first in <head>: the file's own policy, right after it, lets only its own scripts run
 const CLOSE =
   `<script>addEventListener("keydown",e=>{if(e.key==="Escape"||(e.key==="F2"&&(e.ctrlKey||e.metaKey)))parent.postMessage("jw-preview-close","*")})</script>`;
 
 /** The file as a browser in `scheme` shows it: its dark-mode rules are switched on or off, so the toggle never depends on the OS. */
 export const asBrowser = (html: string, scheme: "light" | "dark"): string =>
-  html.replace(/\(prefers-color-scheme:\s*dark\)/g, scheme === "dark" ? "all" : "not all").replace(/<\/body>/, `${CLOSE}</body>`);
+  html.replace(/\(prefers-color-scheme:\s*dark\)/g, scheme === "dark" ? "all" : "not all").replace(/<head>/, `<head>${CLOSE}`);
 
 export default function Preview(): JSX.Element {
   const [scheme, setScheme] = useLocal<"light" | "dark">(dark() ? "dark" : "light");

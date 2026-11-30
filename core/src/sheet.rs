@@ -3,7 +3,7 @@
 use crate::ast::{Attrs, Node};
 use ironcalc_base::{Model, cell::CellValue};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Sheet {
@@ -25,6 +25,9 @@ pub struct Result {
     pub numeric: BTreeMap<String, Vec<Vec<bool>>>,
 }
 
+/// A line break inside a cell, as stored in the grid (one row = one line).
+const CELL_NL: &str = "\u{2028}";
+
 /// Split one `| a | b |` line into cells; `\|` is a literal pipe.
 fn split_row(line: &str) -> Vec<String> {
     let t = line.trim();
@@ -45,20 +48,32 @@ fn split_row(line: &str) -> Vec<String> {
     if !cur.trim().is_empty() {
         cells.push(cur.trim().to_string());
     }
-    cells
+    cells.into_iter().map(|c| c.replace(CELL_NL, "\n")).collect()
 }
 
-fn is_sep(line: &str) -> bool {
+/// Every cell is dashes (`---`, `:-:`). Dashes typed as data are told apart by their padding: `|  --- |`.
+/// `loose`: also `| - | - |` and empty cells.
+fn is_sep(line: &str, loose: bool) -> bool {
     let t = line.trim();
-    t.starts_with('|') && t.chars().all(|c| "|-: ".contains(c)) && t.contains('-')
+    let Some(t) = t.strip_prefix('|') else {
+        return false;
+    };
+    t.strip_suffix('|').unwrap_or(t).split('|').all(|c| {
+        let d = c.strip_prefix(' ').unwrap_or(c).trim_end();
+        let dashes = d.strip_prefix(':').unwrap_or(d);
+        let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+        dashes.chars().all(|x| x == '-') && (loose || !dashes.is_empty() && (dashes.len() >= 3 || d == c))
+    }) && t.contains('-')
 }
 
 /// Parse grid text into rows; a separator line after row N makes rows 0..=N headers.
 pub fn parse_grid(s: &str) -> (Vec<Vec<String>>, usize) {
     let mut rows = vec![];
     let mut head = 0;
-    for l in s.lines().filter(|l| !l.trim().is_empty()) {
-        if is_sep(l) {
+    let lines: Vec<&str> = s.lines().filter(|l| !l.trim().is_empty()).collect();
+    let strict = lines.iter().any(|l| is_sep(l, false));
+    for (i, l) in lines.iter().enumerate() {
+        if is_sep(l, !strict && i == 1) {
             head = rows.len();
         } else {
             rows.push(split_row(l));
@@ -69,23 +84,30 @@ pub fn parse_grid(s: &str) -> (Vec<Vec<String>>, usize) {
     (rows, head)
 }
 
+/// Columns are aligned up to this width (one long cell must not pad every row).
+const MAX_PAD: usize = 80;
+
 /// Canonical grid text: aligned columns, separator under the header rows.
 pub fn format_grid(rows: &[Vec<String>], head: usize) -> String {
     let w = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let cell = |r: &Vec<String>, i: usize| r.get(i).map(|c| c.replace('|', "\\|")).unwrap_or_default();
+    let cell = |r: &Vec<String>, i: usize| r.get(i).map(|c| c.replace('|', "\\|").replace('\n', CELL_NL)).unwrap_or_default();
     let mut width = vec![3usize; w];
     for r in rows {
         for (i, wd) in width.iter_mut().enumerate() {
-            *wd = (*wd).max(cell(r, i).chars().count());
+            *wd = (*wd).max(cell(r, i).chars().count().min(MAX_PAD));
         }
     }
     let mut out = String::new();
     for (ri, r) in rows.iter().enumerate() {
-        out.push('|');
+        let mut line = String::from("|");
         for (i, wd) in width.iter().enumerate() {
             let c = cell(r, i);
-            out.push_str(&format!(" {c}{} |", " ".repeat(wd - c.chars().count())));
+            line.push_str(&format!(" {c}{} |", " ".repeat(wd.saturating_sub(c.chars().count()))));
         }
+        if is_sep(&line, true) {
+            line.insert(1, ' '); // a data row of dashes, not a separator
+        }
+        out.push_str(&line);
         out.push('\n');
         if head > 0 && ri + 1 == head {
             out.push('|');
@@ -118,15 +140,24 @@ pub fn to_node(sh: &Sheet, mut a: Attrs) -> Node {
 
 /// Every sheet in the document, in order.
 pub fn collect(doc: &Node) -> Vec<Sheet> {
-    fn walk(n: &Node, out: &mut Vec<Sheet>) {
-        if let Some(s) = from_node(n, out.len() + 1) {
-            out.push(s);
+    fn walk<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
+        if matches!(n, Node::Raw { format, .. } if format == "sheet") {
+            out.push(n);
         }
         n.kids().iter().for_each(|k| walk(k, out));
     }
-    let mut v = vec![];
-    walk(doc, &mut v);
-    v
+    let mut nodes = vec![];
+    walk(doc, &mut nodes);
+    // a sheet without an id gets the first free `SheetN`
+    let mut taken: HashSet<String> = nodes.iter().filter_map(|n| n.attrs()?.get("id")).map(|id| id.to_lowercase()).collect();
+    nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, n)| {
+            let auto = if n.attrs()?.contains_key("id") { 0 } else { (i + 1..).find(|k| taken.insert(format!("sheet{k}")))? };
+            from_node(n, auto)
+        })
+        .collect()
 }
 
 pub fn col_name(mut c: usize) -> String {
@@ -168,6 +199,29 @@ pub fn set_timezone(tz: &str) {
     }
 }
 
+/// Excel's limits on length and nesting, and one on operators (IronCalc recurses on all three).
+const MAX_FORMULA: usize = 8192;
+const MAX_NESTING: usize = 64;
+const MAX_OPERATORS: usize = 600; // in WASM 1000 pass, 2000 exhaust its stack
+
+/// A formula too long or too deeply nested to evaluate.
+fn too_complex(v: &str) -> bool {
+    let (mut depth, mut operators, mut quoted) = (0usize, 0usize, false);
+    v.starts_with(['=', '+', '-'])
+        && (v.len() > MAX_FORMULA
+            || v.chars().any(|c| {
+                match c {
+                    '"' => quoted = !quoted,
+                    _ if quoted => {}
+                    '(' | '{' => depth += 1,
+                    ')' | '}' => depth = depth.saturating_sub(1),
+                    '+' | '-' | '*' | '/' | '^' | '&' | '=' | '<' | '>' | '%' | '@' => operators += 1,
+                    _ => {}
+                }
+                depth > MAX_NESTING || operators > MAX_OPERATORS
+            }))
+}
+
 /// Evaluate all sheets together so cross-sheet references (`sales!D4`) work.
 pub fn evaluate(sheets: &[Sheet]) -> Result {
     let mut res = Result::default();
@@ -179,18 +233,20 @@ pub fn evaluate(sheets: &[Sheet]) -> Result {
     let Ok(mut m) = model else {
         return res;
     };
+    // placeholder names first: a duplicate or invalid id must not shift the sheets after it
+    let _ = m.rename_sheet_by_index(0, "~0");
+    for i in 1..sheets.len() {
+        let _ = m.add_sheet(&format!("~{i}"));
+    }
     for (i, sh) in sheets.iter().enumerate() {
-        if i == 0 {
-            let _ = m.rename_sheet("Sheet1", &sh.id);
-        } else {
-            let _ = m.add_sheet(&sh.id);
-        }
+        let _ = m.rename_sheet_by_index(i as u32, &sh.id);
     }
     for (si, sh) in sheets.iter().enumerate() {
         for (r, row) in sh.rows.iter().enumerate() {
             for (c, v) in row.iter().enumerate() {
                 if !v.is_empty() {
-                    let _ = m.set_user_input(si as u32, r as i32 + 1, c as i32 + 1, v.clone());
+                    let v = if too_complex(v) { "#ERROR!".into() } else { v.clone() };
+                    let _ = m.set_user_input(si as u32, r as i32 + 1, c as i32 + 1, v);
                 }
             }
         }
@@ -222,8 +278,9 @@ pub fn evaluate(sheets: &[Sheet]) -> Result {
             vals.push((0..cc).map(|c| m.get_formatted_cell_value(si as u32, rr, c as i32 + 1).unwrap_or_default()).collect());
             nums.push((0..cc).map(|c| matches!(m.get_cell_value_by_index(si as u32, rr, c as i32 + 1), Ok(CellValue::Number(_)))).collect());
         }
-        res.values.insert(sh.id.clone(), vals);
-        res.numeric.insert(sh.id.clone(), nums);
+        // the first sheet of a duplicate id wins, as it does in formulas
+        res.values.entry(sh.id.clone()).or_insert(vals);
+        res.numeric.entry(sh.id.clone()).or_insert(nums);
     }
     res
 }
@@ -271,6 +328,16 @@ pub fn cell_css(spec: &str, r: usize, c: usize, head: usize) -> String {
             for tok in body.split_whitespace() {
                 let (k, v) = tok.split_once('=').unwrap_or((tok, ""));
                 let hex = v.len() >= 4 && v.len() <= 9 && v.starts_with('#') && v[1..].chars().all(|ch| ch.is_ascii_hexdigit());
+                // a cell switching off its column's setting
+                let off = match (k, v) {
+                    ("al", "none") => "text-align",
+                    ("fg", "none") => "color",
+                    ("bg", "none") => "background",
+                    ("wr", "0") => "white-space",
+                    ("bd", "0") => "border",
+                    _ => "",
+                };
+                props.retain(|(x, _)| *x != off);
                 let p = match (k, v) {
                     ("b", "0") => Some(("font-weight", "400".into())),
                     ("b", _) => Some(("font-weight", "700".into())),

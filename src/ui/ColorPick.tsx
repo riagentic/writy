@@ -4,7 +4,7 @@
 import type { JSX } from "aio";
 import { onCleanup, onMount, signal, useLocal, useRef } from "aio/air";
 import { Icon } from "./icons.tsx";
-import { below } from "./popover.ts";
+import { below, onEscape } from "./popover.ts";
 import { prefs } from "../cell/prefs.ts";
 import * as C from "../editor/commands.ts";
 import { doc, getView, metaGet, metaSet } from "../editor/session.ts";
@@ -117,20 +117,19 @@ export default function ColorPick(p: { kind: Kind }): JSX.Element {
   const root = useRef<HTMLDivElement | null>(null);
   const k = p.kind;
   const hex = isDoc(k) ? docHex(k) : last[k].value;
+  const close = () => {
+    if (root.current?.contains(document.activeElement)) (root.current.querySelector(".jw-split-arrow") as HTMLElement | null)?.focus();
+    setOpen(false);
+  };
   onMount(() => {
     const away = (e: Event) => {
       if (!root.current?.contains(e.target as Node)) setOpen(false);
     };
     addEventListener("pointerdown", away, true);
     onCleanup(() => removeEventListener("pointerdown", away, true));
+    onCleanup(onEscape(() => root.current, close));
   });
   const pick = (h: string) => (setOpen(false), apply(p.kind, h));
-  const close = (e: KeyboardEvent) => {
-    if (e.key !== "Escape") return;
-    e.stopPropagation();
-    setOpen(false);
-    (root.current?.querySelector(".jw-split-arrow") as HTMLElement | null)?.focus();
-  };
   const sw = ([h, name]: Swatch) => (
     <button
       key={h}
@@ -145,7 +144,7 @@ export default function ColorPick(p: { kind: Kind }): JSX.Element {
   );
   const recent = prefs.colors.filter((c) => !s.swatches.some(([h]) => h === c)).slice(0, 10);
   return (
-    <div class="jw-split" ref={root} onKeyDown={close}>
+    <div class="jw-split" ref={root}>
       <button
         type="button"
         class={`jw-btn jw-split-main${isDoc(k) ? " wide" : ""}`}

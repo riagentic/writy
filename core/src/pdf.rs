@@ -5,7 +5,7 @@
 use crate::ast::{Attrs, Node};
 use crate::html::Att;
 use crate::imp::{self, Cell, Imported, ListPara, Run, Style};
-use crate::xml::{self, El, X};
+use crate::xml::{El, X};
 use std::collections::HashMap;
 
 /// pdftohtml renders at zoom 1.5 → 108 px per inch.
@@ -105,7 +105,7 @@ fn runs(kids: &[X], st: &Style, out: &mut Vec<Run>) {
 }
 
 fn parse(xml_text: &str) -> Result<Vec<Page>, String> {
-    let root = xml::parse(xml_text)?;
+    let root = imp::xml(xml_text)?;
     let mut fonts: HashMap<String, Font> = HashMap::new();
     let mut pages = vec![];
     for p in root.children("page") {

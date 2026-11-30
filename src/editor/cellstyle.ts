@@ -1,12 +1,15 @@
 // Sheet cell styles (pure). Stored on the sheet as `cells="B2:b bg=#fff3a3;C:al=r"`: a target (a column, for every body row,
-// or one cell) and its tokens. Later rules win per property; a cell rule beats its column. core/src/html.rs reads the same text.
+// or one cell) and its tokens. Later rules win per property; a cell rule beats its column (`bg=none`, `wr=0` … switch the
+// column's setting off). core/src/sheet.rs reads the same text.
 import { colIndex } from "./refs.ts";
 
-export type Style = { b?: boolean; i?: boolean; al?: "l" | "c" | "r"; fg?: string; bg?: string; wr?: true; bd?: true };
+export type Style = { b?: boolean; i?: boolean; al?: "l" | "c" | "r" | "none"; fg?: string; bg?: string; wr?: boolean; bd?: boolean };
 export type Patch = { [K in keyof Style]?: Style[K] | null };
 type Rule = [target: string, style: Style];
 
-const COLOR = /^#[0-9a-f]{3,8}$/i;
+const COLOR = /^(#[0-9a-f]{3,8}|none)$/i;
+/** What a cell says to switch off its column's setting. */
+const OFF: Required<Style> = { b: false, i: false, al: "none", fg: "none", bg: "none", wr: false, bd: false };
 const TARGET = /^([A-Z]{1,3})(\d*)$/;
 
 export function parseStyles(s: string): Rule[] {
@@ -17,8 +20,8 @@ export function parseStyles(s: string): Rule[] {
     for (const tok of body.trim().split(/\s+/)) {
       const [k, v] = tok.split("=", 2);
       if (k === "b" || k === "i") st[k] = v !== "0";
-      else if ((k === "wr" || k === "bd") && v === undefined) st[k] = true;
-      else if (k === "al" && (v === "l" || v === "c" || v === "r")) st.al = v;
+      else if ((k === "wr" || k === "bd") && (v === undefined || v === "0")) st[k] = v === undefined;
+      else if (k === "al" && (v === "l" || v === "c" || v === "r" || v === "none")) st.al = v;
       else if ((k === "fg" || k === "bg") && COLOR.test(v ?? "")) st[k] = v;
     }
     return Object.keys(st).length ? [[t.trim(), st]] : [];
@@ -33,8 +36,8 @@ export function writeStyles(rules: Rule[]): string {
       s.al && `al=${s.al}`,
       s.fg && `fg=${s.fg}`,
       s.bg && `bg=${s.bg}`,
-      s.wr && "wr",
-      s.bd && "bd",
+      s.wr !== undefined && (s.wr ? "wr" : "wr=0"),
+      s.bd !== undefined && (s.bd ? "bd" : "bd=0"),
     ].filter(Boolean);
     return toks.length ? `${t}:${toks.join(" ")}` : "";
   }).filter(Boolean).join(";");
@@ -50,10 +53,14 @@ export function styleAt(rules: Rule[], r: number, c: number, head: number): Styl
       if (pass === "col" ? !m[2] && r >= head : m[2] && +m[2] - 1 === r) Object.assign(out, s);
     }
   }
+  for (const k of ["al", "fg", "bg", "wr", "bd"] as const) if (out[k] === OFF[k]) delete out[k];
   return out;
 }
 
-/** Apply `patch` (null removes a property) to each target; a column target also clears that property from its cells. */
+/**
+ * Apply `patch` (null removes a property, or switches it off where the column has it) to each target; a column target
+ * also clears that property from its cells.
+ */
 export function applyStyle(s: string, targets: string[], patch: Patch): string {
   const rules = parseStyles(s);
   const keys = Object.keys(patch) as (keyof Style)[];
@@ -61,11 +68,14 @@ export function applyStyle(s: string, targets: string[], patch: Patch): string {
     if (!TARGET.exec(t)![2]) {
       for (const [rt, st] of rules) if (rt !== t && TARGET.exec(rt)![1] === t) keys.forEach((k) => delete st[k]);
     }
+    const col = TARGET.exec(t)![1];
     let rule = rules.find(([rt]) => rt === t);
     if (!rule) rules.push(rule = [t, {}]);
     for (const k of keys) {
-      if (patch[k] === null || patch[k] === undefined) delete rule[1][k];
-      else (rule[1] as Record<string, unknown>)[k] = patch[k];
+      const off = t !== col && rules.some(([rt, st]) => rt === col && st[k] !== undefined);
+      const v = patch[k] ?? (off ? OFF[k] : null);
+      if (v === null) delete rule[1][k];
+      else (rule[1] as Record<string, unknown>)[k] = v;
     }
   }
   return writeStyles(rules);
@@ -76,7 +86,7 @@ export function styleCss(s: Style): string {
   return [
     s.b !== undefined && `font-weight:${s.b ? 700 : 400}`,
     s.i !== undefined && `font-style:${s.i ? "italic" : "normal"}`,
-    s.al && `text-align:${{ l: "left", c: "center", r: "right" }[s.al]}`,
+    s.al && `text-align:${{ l: "left", c: "center", r: "right", none: "" }[s.al]}`,
     s.fg && `color:${s.fg}`,
     s.bg && `background:${s.bg}`,
     s.wr && "white-space:pre-wrap",

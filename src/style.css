@@ -443,8 +443,13 @@ input {
     visibility: hidden;
   }
 }
+/* the table's margin collapses with the next block's, as in the saved file (which has no wrapper) */
 .ProseMirror .tableWrapper {
-  overflow-x: auto;
+  overflow: visible;
+}
+/* a tight list whose items hold one paragraph each has no gaps (html.rs writes no <p> there) */
+.ProseMirror :is(ul, ol)[data-tight]:not(:has(> li > * + *)) > li > p {
+  margin: 0;
 }
 /* columns sized by their content (as in the saved file); a resized column keeps its width */
 .ProseMirror table {
@@ -540,6 +545,7 @@ input {
 .jw-div {
   position: relative;
 }
+.ProseMirror .jw-toc::before,
 .jw-div[data-label]:not([data-label=""])::before {
   content: attr(data-label);
   position: absolute;
@@ -668,6 +674,11 @@ input {
 .jw-shape-anchor.ProseMirror-selectednode .jw-shape-box {
   outline: 1px dashed var(--ui-accent);
 }
+.jw-bookmark {
+  color: var(--muted);
+  font-size: 0.75em;
+  cursor: default;
+}
 .jw-calc {
   background: color-mix(in srgb, var(--ui-accent) 12%, transparent);
   border-radius: 3px;
@@ -692,11 +703,19 @@ input {
 }
 /* an SVG raw block: drawn as it prints; the dashed frame only on hover / when selected */
 .jw-raw.jw-raw-pic {
-  border-color: transparent;
+  border: 0;
+  margin: 0;
+  outline: 1px dashed transparent;
 }
 .jw-raw.jw-raw-pic:hover,
 .jw-raw.jw-raw-pic.ProseMirror-selectednode {
-  border-color: var(--ui-line);
+  outline-color: var(--ui-line);
+}
+/* the last paragraph of a figure is its caption */
+figure.jw-div > p:last-child:not(:only-child):not(:has(img)) {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9em;
 }
 .jw-raw-svg {
   display: block;
@@ -720,15 +739,9 @@ input {
   font-size: 12px;
   white-space: pre-wrap;
 }
+/* drawn as in the saved file; its name shows in the margin, like a block's */
 .jw-toc {
-  border: 1px solid var(--line, #ddd);
-  border-radius: 6px;
-  padding: 8px 14px;
-  margin: 0 0 1em;
-}
-.jw-toc-title {
-  font-weight: 700;
-  margin-bottom: 4px;
+  position: relative;
 }
 .jw-toc ol {
   list-style: none;
@@ -950,6 +963,11 @@ input {
   font: inherit;
   padding: 0;
 }
+textarea.jw-cell-edit {
+  display: block;
+  field-sizing: content;
+  resize: none;
+}
 .jw-mini.on,
 .jw-sheetview .jw-mini.on {
   color: var(--ui-accent);
@@ -971,7 +989,7 @@ input {
   font-size: 12px;
 }
 .jw-source-err {
-  color: #cf222e;
+  color: light-dark(#cf222e, #ff7b72);
   font-size: 12px;
   padding: 0 10px;
 }
@@ -1170,6 +1188,7 @@ input {
   justify-content: center;
 }
 .jw-modal {
+  outline: none;
   background: var(--ui-panel);
   color: var(--ui-fg);
   border-radius: 8px;

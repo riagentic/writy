@@ -1,4 +1,5 @@
 //! Built-in themes + page setup (CSS paged media) from the `=meta` block.
+use crate::html::style_text;
 use std::collections::BTreeMap;
 
 pub const THEMES: &[&str] = &["default", "modern", "classic", "report", "slides"];
@@ -8,7 +9,7 @@ const BASE: &str = r#"
 *{box-sizing:border-box}
 html{background:var(--bg);color:var(--fg)}
 body{margin:0;background:var(--bg)}
-.jw-page{color:var(--fg);color-scheme:light;max-width:var(--pw,210mm);margin:0 auto;padding:var(--pm,20mm);font:var(--fs,11pt)/1.5 var(--font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif)}
+.jw-page{overflow-wrap:break-word;color:var(--fg);color-scheme:light;max-width:var(--pw,210mm);margin:0 auto;padding:var(--pm,20mm);font:var(--fs,11pt)/1.5 var(--font,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif)}
 .jw-page h1,.jw-page h2,.jw-page h3,.jw-page h4{font-family:var(--hfont,inherit);line-height:1.2;margin:1.2em 0 .5em}
 .jw-page h1{font-size:2em}.jw-page h2{font-size:1.5em}.jw-page h3{font-size:1.2em}
 .jw-page p{margin:0 0 .8em}
@@ -39,7 +40,7 @@ body{margin:0;background:var(--bg)}
 .jw-shape-text p{margin:0}
 .jw-comment{background:color-mix(in srgb,#f5c542 35%,transparent);border-bottom:2px solid #f5c542}
 .jw-page ins{color:#1a7f37;text-decoration:underline}.jw-page del{color:#cf222e}
-.jw-toc ol{list-style:none;padding-left:0}.jw-toc .l2{padding-left:1em}.jw-toc .l3{padding-left:2em}
+.jw-toc{margin:0 0 1em}.jw-toc ol{list-style:none;padding-left:0}.jw-toc .l2{padding-left:1em}.jw-toc .l3{padding-left:2em}
 .page-break{break-after:page;height:0}
 .footnotes{font-size:.9em;color:var(--muted)}
 .math{font-family:"Latin Modern Math","STIX Two Math",serif}.math.display{display:block;text-align:center;margin:.5em 0}
@@ -47,7 +48,7 @@ body{margin:0;background:var(--bg)}
 .jw-slide h1,.jw-slide h2{margin-top:0}
 .jw-page .notes{display:none}
 .jw-stale{position:fixed;left:0;right:0;top:0;background:#fff3cd;color:#664d03;padding:6px 12px;font:13px system-ui;z-index:9}
-@media print{.jw-page{padding:0;max-width:none}.jw-stale{display:none}.jw-pg-sheets,.jw-pg,.jw-pg-head{display:none}}
+@media print{.jw-book{width:auto!important;zoom:1!important}.jw-page{padding:0;max-width:none}.jw-stale{display:none}.jw-pg-sheets,.jw-pg,.jw-pg-head{display:none}}
 @media screen{body.jw-paged{background:var(--jw-desk,#e6e6e6);padding:24px 0 48px;--jw-shadow:var(--jw-desk-shadow,0 1px 3px rgba(0,0,0,.18),0 4px 16px rgba(0,0,0,.08))}
 @media (prefers-color-scheme:dark){body.jw-paged{background:var(--jw-desk,#3a3a3a);--jw-shadow:var(--jw-desk-shadow,0 0 0 1px rgba(0,0,0,.3),0 2px 10px rgba(0,0,0,.45))}}
 .jw-paged .jw-book{position:relative;margin:0 auto}
@@ -150,6 +151,7 @@ fn margin_boxes(where_: &str, tpl: &str, title: &str) -> String {
         2 => vec!["left", "right"],
         _ => vec!["left", "center", "right"],
     };
+    let text = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
     let mut o = String::new();
     for (p, t) in pos.iter().zip(parts.iter()) {
         if t.is_empty() {
@@ -163,13 +165,13 @@ fn margin_boxes(where_: &str, tpl: &str, title: &str) -> String {
             match next {
                 Some((i, k, v)) => {
                     if i > 0 {
-                        content.push(format!("\"{}\"", rest[..i].replace('"', "\\\"")));
+                        content.push(text(&rest[..i]));
                     }
                     content.push(v.to_string());
                     rest = rest[i + k.len()..].to_string();
                 }
                 None => {
-                    content.push(format!("\"{}\"", rest.replace('"', "\\\"")));
+                    content.push(text(&rest));
                     rest.clear();
                 }
             }
@@ -232,5 +234,6 @@ pub fn css(meta: &BTreeMap<String, String>, custom: &str) -> String {
     let root = if root.is_empty() { root } else { format!(":root{{{root}}}\n") };
     let title = g("title");
     let boxes = margin_boxes("top", g("header"), title) + &margin_boxes("bottom", g("footer"), title);
-    format!("{BASE}{}\n{root}.jw-page{{{vars}}}\n@page{{size:{w} {h};margin:{margin};{boxes}}}\n{custom}", theme_css(theme))
+    // a value must not end the style element, nor look like a script tag to a reader
+    style_text(&format!("{BASE}{}\n{root}.jw-page{{{vars}}}\n@page{{size:{w} {h};margin:{margin};{boxes}}}\n{custom}", theme_css(theme)))
 }

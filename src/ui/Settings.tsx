@@ -4,7 +4,7 @@ import { onMount, useRef } from "aio/air";
 import { prefs } from "../cell/prefs.ts";
 import { Icon } from "./icons.tsx";
 import { settingsOpen } from "./state.ts";
-import { setZoom } from "./zoom.ts";
+import { MAX, MIN, setZoom } from "./zoom.ts";
 
 type Opt<T extends string> = { value: T; label: string; icon?: string };
 
@@ -56,7 +56,7 @@ export default function Settings(): JSX.Element {
         </div>
         <p class="jw-set-note">
           How Writy looks and works for you. Nothing here is saved in your documents — a document's own look (page and text colour, design, fonts, pages or web
-          page) is in the <b>Layout</b> tab.
+          page) is in the <b>Document</b> tab.
         </p>
         <h4>App appearance</h4>
         <Row title="Theme" hint="The app around the page. Pages keep their own colours.">
@@ -92,8 +92,8 @@ export default function Settings(): JSX.Element {
         <Row title="Zoom" hint={`${prefs.zoom}%`}>
           <input
             type="range"
-            min="25"
-            max="300"
+            min={String(MIN)}
+            max={String(MAX)}
             step="5"
             aria-label="Zoom"
             value={String(prefs.zoom)}

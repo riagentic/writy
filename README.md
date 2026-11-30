@@ -44,7 +44,7 @@ core/         Rust → WASM: Djot, HTML render, file read/write, sheets, importe
 src/editor/   ProseMirror schema, Djot ⇄ editor, node views, commands, session (open/save)
 src/ui/       ribbon, backstage, status bar, panes, dialogs, slideshow, preview
 src/server/   file system: dialogs, atomic write, drafts, LibreOffice / poppler
-tests/        unit tests · e2e/ app + feature audit (99 steps, see AUDIT.md)
+tests/        unit tests · e2e/ app + feature audit (116 steps, see AUDIT.md)
 ```
 
 Plans and status: [IMPROVEMENTS.md](IMPROVEMENTS.md) · [AUDIT.md](AUDIT.md) · License: [MIT](LICENSE) · [third-party notices](THIRD_PARTY_NOTICES.md)

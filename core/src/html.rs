@@ -1,5 +1,6 @@
 //! XAST → static HTML (no script needed to view). Extensions are rendered here.
 use crate::ast::{Attrs, Node};
+use crate::imp;
 use crate::sheet::{self, Sheet};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -175,7 +176,17 @@ impl<'a> Ctx<'a> {
             "wav" => "audio/wav",
             _ => "",
         };
-        (src.to_string(), mime.into())
+        let media = ["data:video/", "data:audio/"].iter().any(|p| src.starts_with(p));
+        (if media || imp::safe_media(src) { src.to_string() } else { String::new() }, mime.into())
+    }
+
+    /// `#My-Heading` (Djot's own heading ids, from `[My Heading][]`) → the id the heading has here.
+    fn anchor(&self, href: &str) -> String {
+        let has = |id: &str| self.heads.iter().any(|h| h.1 == id);
+        match href.strip_prefix('#') {
+            Some(id) if !has(id) && has(&slug(id)) => format!("#{}", slug(id)),
+            _ => href.to_string(),
+        }
     }
 
     /// Render a whole document body. Two passes: headings first (for the TOC).
@@ -186,11 +197,12 @@ impl<'a> Ctx<'a> {
         let mut o = self.blocks(&body);
         if !self.notes.is_empty() {
             o.push_str("<section class=\"footnotes\" role=\"doc-endnotes\"><hr><ol>");
-            let notes = self.notes.clone();
-            for (i, l) in notes.iter().enumerate() {
-                let def = self.defs.get(l).cloned();
+            let mut i = 0;
+            while let Some(l) = self.notes.get(i) {
+                let def = self.defs.get(l).cloned(); // may reference further notes
                 let inner = def.map(|n| self.blocks(n.kids())).unwrap_or_default();
                 o.push_str(&format!("<li id=\"fn-{}\">{inner} <a href=\"#fnref-{}\" class=\"fnback\">↩</a></li>", i + 1, i + 1));
+                i += 1;
             }
             o.push_str("</ol></section>");
         }
@@ -238,9 +250,9 @@ impl<'a> Ctx<'a> {
         let g = |k: &str, d: &str| a.get(k).cloned().unwrap_or_else(|| d.to_string());
         let kind = g("kind", "rect");
         let (x, y, w, h) = (g("x", "0"), g("y", "0"), g("w", "40mm"), g("h", "20mm"));
-        let fill = g("fill", "none");
-        let stroke = g("stroke", "#333");
-        let sw = g("sw", "1.5");
+        let fill = esc(&g("fill", "none"));
+        let stroke = esc(&g("stroke", "#333"));
+        let sw = esc(&g("sw", "1.5"));
         let rot = g("rotate", "0");
         // a line / arrow runs corner to corner, starting at the corner `from` names; an arrow without it (older files) runs across the middle
         let ends = match (kind.as_str(), a.get("from").map(String::as_str).unwrap_or("")) {
@@ -284,7 +296,10 @@ impl<'a> Ctx<'a> {
             Node::Para { a, c } => format!("<p{}>{}</p>", html_attrs(a, "", ""), self.inlines(c)),
             Node::Heading { a, level, c } => {
                 let id = match a.get("id") {
-                    Some(id) => id.clone(),
+                    Some(id) => {
+                        self.ids.insert(id.clone());
+                        id.clone()
+                    }
                     None => self.uniq(&slug(&n.text())),
                 };
                 let mut a = a.clone();
@@ -368,7 +383,7 @@ impl<'a> Ctx<'a> {
                 format!("<pre{}><code{cls}>{}</code></pre>", html_attrs(a, "", ""), crate::hl::to_html(lang, s, esc))
             }
             Node::Raw { a, format, s } => match format.as_str() {
-                "html" => s.clone(),
+                "html" => clean_html(s),
                 "sheet" => self.sheet(a, s),
                 _ => String::new(), // meta, css, typst … not body content
             },
@@ -480,25 +495,30 @@ impl<'a> Ctx<'a> {
         let (left, right, top, bottom) = (44.0, 12.0, 26.0, 28.0);
         let mut svg = format!("<svg viewBox=\"0 0 {w} {h}\" role=\"img\" aria-label=\"{}\">", esc(&title));
         let n = labels.len().max(1) as f64;
-        let fmt_n = |v: f64| {
-            let a = v.abs();
-            if a >= 1e6 {
-                format!("{}M", trim_num(v / 1e6))
-            } else if a >= 1e4 {
-                format!("{}k", trim_num(v / 1e3))
-            } else {
-                trim_num(v)
-            }
+        // axis values: as many decimals as the step needs
+        let fmt_n = |v: f64, step: f64| {
+            let (scale, unit) = match v.abs() {
+                a if a >= 1e6 => (1e6, "M"),
+                a if a >= 1e4 => (1e3, "k"),
+                _ => (1.0, ""),
+            };
+            let decimals = (1.0 - (step / scale).log10().floor()).clamp(0.0, 12.0) as usize;
+            format!("{}{unit}", trim_num(v / scale, decimals))
         };
-        // legend: swatch + name, spaced by the name's length
+        // legend: swatch + name, spaced by the name's length; names are shortened when they do not all fit
         let legend = |svg: &mut String, names: &[String], y: f64, x0: f64| {
             let mut x = x0;
+            let width = |s: &str| 14.0 + s.chars().count() as f64 * 6.4 + 16.0;
+            let fits = x0 + names.iter().map(|s| width(s)).sum::<f64>() <= w;
+            let max = if fits { usize::MAX } else { (((w - x0) / names.len() as f64 - 30.0) / 6.4).max(1.0) as usize };
             for (i, s) in names.iter().enumerate() {
+                let short = if s.chars().count() > max { format!("{}…", s.chars().take(max - 1).collect::<String>()) } else { s.clone() };
+                let tip = if short == *s { String::new() } else { format!("<title>{}</title>", esc(s)) };
                 svg.push_str(&format!(
-                    "<rect x=\"{x:.1}\" y=\"{:.1}\" width=\"10\" height=\"10\" rx=\"2\" fill=\"{}\"/><text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" fill=\"currentColor\">{}</text>",
-                    y - 9.0, pal[i % pal.len()], x + 14.0, y, esc(s)
+                    "<rect x=\"{x:.1}\" y=\"{:.1}\" width=\"10\" height=\"10\" rx=\"2\" fill=\"{}\"/><text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" fill=\"currentColor\">{tip}{}</text>",
+                    y - 9.0, pal[i % pal.len()], x + 14.0, y, esc(&short)
                 ));
-                x += 14.0 + s.chars().count() as f64 * 6.4 + 16.0;
+                x += width(&short);
             }
         };
         match kind {
@@ -506,6 +526,14 @@ impl<'a> Ctx<'a> {
                 let vals: Vec<f64> = data.first().cloned().unwrap_or_default().into_iter().map(|v| v.max(0.0)).collect();
                 let total: f64 = vals.iter().sum::<f64>().max(1e-9);
                 let (cx, cy, rad) = (h / 2.0, h / 2.0, h / 2.0 - 10.0);
+                // legend rows: closer together when there are many, and a "+n" for those past the bottom
+                let lh = ((h - 30.0) / vals.len().max(1) as f64).clamp(11.0, 18.0);
+                let rows = ((h - 30.0) / lh) as usize;
+                let shown = if vals.len() > rows { rows - 1 } else { rows };
+                if vals.len() > rows {
+                    let (y, more) = (29.0 + shown as f64 * lh, vals.len() - shown);
+                    svg.push_str(&format!("<text x=\"{}\" y=\"{y:.1}\" font-size=\"{:.1}\" fill=\"currentColor\">+{more}</text>", h + 26.0, lh.min(12.0)));
+                }
                 let mut ang = -std::f64::consts::FRAC_PI_2;
                 for (i, v) in vals.iter().enumerate() {
                     let a2 = ang + v / total * std::f64::consts::TAU;
@@ -522,12 +550,15 @@ impl<'a> Ctx<'a> {
                             pal[i % pal.len()]
                         ));
                     }
-                    svg.push_str(&format!(
-                        "<rect x=\"{}\" y=\"{}\" width=\"10\" height=\"10\" rx=\"2\" fill=\"{}\"/><text x=\"{}\" y=\"{}\" font-size=\"12\" fill=\"currentColor\">{} · {}%</text>",
-                        h + 10.0, 20.0 + i as f64 * 18.0, pal[i % pal.len()], h + 26.0, 29.0 + i as f64 * 18.0,
-                        esc(labels.get(i).map(String::as_str).unwrap_or("")), trim_num((v / total * 1000.0).round() / 10.0)
-                    ));
                     ang = a2;
+                    if i >= shown {
+                        continue;
+                    }
+                    svg.push_str(&format!(
+                        "<rect x=\"{}\" y=\"{:.1}\" width=\"10\" height=\"10\" rx=\"2\" fill=\"{}\"/><text x=\"{}\" y=\"{:.1}\" font-size=\"{:.1}\" fill=\"currentColor\">{} · {}%</text>",
+                        h + 10.0, 20.0 + i as f64 * lh, pal[i % pal.len()], h + 26.0, 29.0 + i as f64 * lh, lh.min(12.0),
+                        esc(labels.get(i).map(String::as_str).unwrap_or("")), trim_num(v / total * 100.0, 1)
+                    ));
                 }
                 if kind == "donut" {
                     svg.push_str(&format!("<circle cx=\"{cx}\" cy=\"{cy}\" r=\"{:.1}\" fill=\"var(--bg, #fff)\"/>", rad * 0.55));
@@ -547,7 +578,7 @@ impl<'a> Ctx<'a> {
                 while t <= hi + step / 2.0 {
                     svg.push_str(&format!(
                         "<line x1=\"{0:.1}\" y1=\"{top}\" x2=\"{0:.1}\" y2=\"{1}\" stroke=\"currentColor\" stroke-opacity=\"{2}\"/><text x=\"{0:.1}\" y=\"{3}\" font-size=\"10\" text-anchor=\"middle\" fill=\"currentColor\" fill-opacity=\".7\">{4}</text>",
-                        x(t), h - bottom, if t.abs() < step / 1e6 { ".45" } else { ".12" }, h - bottom + 14.0, fmt_n(t)
+                        x(t), h - bottom, if t.abs() < step / 1e6 { ".45" } else { ".12" }, h - bottom + 14.0, fmt_n(t, step)
                     ));
                     t += step;
                 }
@@ -564,7 +595,7 @@ impl<'a> Ctx<'a> {
                             (bh - 2.0).max(1.0),
                             pal[si % pal.len()],
                             esc(labels.get(i).map(String::as_str).unwrap_or("")),
-                            trim_num(*v)
+                            trim_num(*v, 10)
                         ));
                     }
                 }
@@ -598,7 +629,7 @@ impl<'a> Ctx<'a> {
                 while t <= hi + step / 2.0 {
                     svg.push_str(&format!(
                         "<line x1=\"{left}\" y1=\"{0:.1}\" x2=\"{1}\" y2=\"{0:.1}\" stroke=\"currentColor\" stroke-opacity=\"{2}\"/><text x=\"{3}\" y=\"{4:.1}\" font-size=\"10\" text-anchor=\"end\" fill=\"currentColor\" fill-opacity=\".7\">{5}</text>",
-                        y(t), w - right, if t.abs() < step / 1e6 { ".45" } else { ".12" }, left - 6.0, y(t) + 3.5, fmt_n(t)
+                        y(t), w - right, if t.abs() < step / 1e6 { ".45" } else { ".12" }, left - 6.0, y(t) + 3.5, fmt_n(t, step)
                     ));
                     t += step;
                 }
@@ -641,7 +672,7 @@ impl<'a> Ctx<'a> {
                                 pal[si % pal.len()],
                                 esc(labels.get(i).map(String::as_str).unwrap_or("")),
                                 esc(series.get(si).map(String::as_str).unwrap_or("")),
-                                trim_num(*v)
+                                trim_num(*v, 10)
                             ));
                         }
                     }
@@ -659,7 +690,7 @@ impl<'a> Ctx<'a> {
                                 (y0 - y1).abs(),
                                 pal[si % pal.len()],
                                 esc(labels.get(i).map(String::as_str).unwrap_or("")),
-                                trim_num(*v)
+                                trim_num(*v, 10)
                             ));
                         }
                     }
@@ -754,14 +785,15 @@ impl<'a> Ctx<'a> {
             Node::Hard => o.push_str("<br>\n"),
             Node::Sym { s } => o.push_str(emoji(s).unwrap_or(&format!(":{s}:"))),
             Node::FnRef { label } => {
-                let i = match self.notes.iter().position(|l| l == label) {
-                    Some(i) => i + 1,
+                let (i, id) = match self.notes.iter().position(|l| l == label) {
+                    Some(i) => (i + 1, String::new()), // the back link goes to the first reference
                     None => {
                         self.notes.push(label.clone());
-                        self.notes.len()
+                        let i = self.notes.len();
+                        (i, format!(" id=\"fnref-{i}\""))
                     }
                 };
-                o.push_str(&format!("<sup class=\"fnref\"><a id=\"fnref-{i}\" href=\"#fn-{i}\" role=\"doc-noteref\">{i}</a></sup>"));
+                o.push_str(&format!("<sup class=\"fnref\"><a{id} href=\"#fn-{i}\" role=\"doc-noteref\">{i}</a></sup>"));
             }
             Node::Emph { a, c } => self.wrap("em", a, c, o),
             Node::Strong { a, c } => self.wrap("strong", a, c, o),
@@ -784,7 +816,8 @@ impl<'a> Ctx<'a> {
             }
             Node::Link { a, href, c } => {
                 let inner = self.inlines(c);
-                o.push_str(&format!("<a href=\"{}\"{}>{inner}</a>", esc(href), html_attrs(a, "", "")));
+                let href = if imp::safe_link(href) { format!(" href=\"{}\"", esc(&self.anchor(href))) } else { String::new() };
+                o.push_str(&format!("<a{href}{}>{inner}</a>", html_attrs(a, "", "")));
             }
             Node::Image { a, src, c } => {
                 let alt = Node::Para { a: Attrs::new(), c: c.clone() }.text();
@@ -805,7 +838,7 @@ impl<'a> Ctx<'a> {
             }
             Node::Verb { a, s } => o.push_str(&format!("<code{}>{}</code>", html_attrs(a, "", ""), esc(s))),
             Node::Math { display, s } => o.push_str(&math(s, *display)),
-            Node::RawI { format, s } if format == "html" => o.push_str(s),
+            Node::RawI { format, s } if format == "html" => o.push_str(&clean_html(s)),
             _ => {}
         }
     }
@@ -813,6 +846,179 @@ impl<'a> Ctx<'a> {
 
 fn is_shape(n: &Node) -> bool {
     matches!(n, Node::Div { class, .. } if class == "shape")
+}
+
+/// Raw HTML as it may be shown: elements that run, embed or submit are dropped, and event handlers and script URLs with them.
+/// Every `<` that is left starts a tag written here (quoted, escaped attributes), so no parsing state can revive the rest.
+fn clean_html(s: &str) -> String {
+    const DROP: &[&str] = &[
+        "script",
+        "iframe",
+        "object",
+        "embed",
+        "base",
+        "meta",
+        "link",
+        "form",
+        "input",
+        "button",
+        "textarea",
+        "select",
+        "option",
+        "optgroup",
+        "applet",
+        "frame",
+        "frameset",
+        "noframes",
+        "noembed",
+        "noscript",
+        "template",
+        "xmp",
+        "plaintext",
+        "listing",
+        "portal",
+        "html",
+        "head",
+        "body",
+    ];
+    let mut o = String::with_capacity(s.len());
+    let mut endless: HashSet<String> = HashSet::new(); // elements without an end tag from here on
+    let mut i = 0;
+    while let Some(k) = s[i..].find('<') {
+        o.push_str(&s[i..i + k]);
+        i += k;
+        let r = &s[i..];
+        let until = |end: &str| r.find(end).map_or(s.len(), |e| i + e + end.len());
+        if let Some(c) = r.strip_prefix("<![CDATA[") {
+            let text = c.split("]]>").next().unwrap_or("");
+            o.push_str(&esc(text));
+            i = (i + 9 + text.len() + 3).min(s.len());
+        } else if r.starts_with("<!--") && !r.contains("-->") {
+            o.push_str("<!--"); // closed by a later raw part
+            i += 4;
+        } else if r.starts_with("<!--") {
+            i = until("-->");
+        } else if r.starts_with("<!") || r.starts_with("<?") {
+            i = until(">");
+        } else if let Some((name, tag, len)) = clean_tag(r) {
+            i += len;
+            // script and style hold text up to their end tag
+            let holds = matches!(name.as_str(), "script" | "iframe" | "style") && !r.starts_with("</") && !tag.ends_with("/>");
+            let end = if holds && !endless.contains(&name) { find_ascii(&s[i..], &format!("</{name}")) } else { None };
+            if holds && end.is_none() {
+                endless.insert(name.clone()); // none further on either: do not look again
+            }
+            let body = end.unwrap_or(0);
+            if !DROP.contains(&name.as_str()) {
+                o.push_str(&tag);
+                o.push_str(&style_text(&s[i..i + body].replace("<![CDATA[", "").replace("]]>", "")));
+            }
+            i += body;
+        } else {
+            o.push_str("&lt;");
+            i += 1;
+        }
+    }
+    o + &s[i..]
+}
+
+/// Position of `needle` (lower-case ASCII) in `s`, in any case.
+fn find_ascii(s: &str, needle: &str) -> Option<usize> {
+    s.as_bytes().windows(needle.len()).position(|w| w.eq_ignore_ascii_case(needle.as_bytes()))
+}
+
+/// CSS text without anything that could start a tag; `width <= 600px` stays.
+pub(crate) fn style_text(s: &str) -> String {
+    let mut o = String::with_capacity(s.len());
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        let tag = c == '<' && it.peek().is_none_or(|n| n.is_ascii_alphabetic() || "/!?".contains(*n));
+        if tag {
+            o.push_str("\\3c ");
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
+/// The tag at the start of `r`: (lower-case name, the tag rewritten without unsafe attributes, its length in `r`).
+fn clean_tag(r: &str) -> Option<(String, String, usize)> {
+    let word = |s: &str| s.find(|c: char| !(c.is_ascii_alphanumeric() || "-_:.".contains(c))).unwrap_or(s.len());
+    let start = if r.starts_with("</") { 2 } else { 1 };
+    let name = &r[start..start + word(&r[start..])];
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || !r[start + name.len()..].starts_with(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>') {
+        return None;
+    }
+    let mut o = r[..start + name.len()].to_string();
+    let mut i = o.len();
+    // more attributes than any real tag has: unclosed quotes pairing up at random
+    for _ in 0..256 {
+        let t = r[i..].trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+        i = r.len() - t.len();
+        if t.starts_with('>') {
+            o.push_str(if r[..i].ends_with('/') { "/>" } else { ">" });
+            return Some((name.to_ascii_lowercase(), o, i + 1));
+        }
+        // attribute name, then maybe = value
+        let n = t.char_indices().skip(1).find(|(_, c)| c.is_ascii_whitespace() || "/>=".contains(*c))?.0;
+        let key = &t[..n];
+        let after = t[n..].trim_start_matches(|c: char| c.is_ascii_whitespace());
+        let (val, rest) = match after.strip_prefix('=').map(|v| v.trim_start_matches(|c: char| c.is_ascii_whitespace())) {
+            None => (None, &t[n..]),
+            Some(v) => {
+                let q = v.chars().next().filter(|c| matches!(c, '"' | '\''));
+                let body = &v[q.map_or(0, |_| 1)..];
+                let e = match q {
+                    Some(q) => body.find(q)?,
+                    None => body.find(|c: char| c.is_ascii_whitespace() || c == '>')?,
+                };
+                (Some(&body[..e]), &body[e + q.map_or(0, |_| 1)..])
+            }
+        };
+        i = r.len() - rest.len();
+        let low = key.to_ascii_lowercase();
+        let url = matches!(low.as_str(), "href" | "xlink:href");
+        // the rest is text to a browser: `alt="JavaScript: an introduction"`
+        let code = url || matches!(low.as_str(), "src" | "poster" | "background" | "data" | "cite" | "to" | "from" | "by" | "values" | "style");
+        let safe = |v: &str| {
+            let v: String = decode(v).chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect::<String>().to_lowercase();
+            !v.contains("javascript:") && !v.contains("vbscript:") && (!url || imp::safe_link(&v) || imp::safe_media(&v))
+        };
+        let known = word(key) == key.len() && !low.starts_with("on") && !["srcdoc", "action", "formaction", "ping", "data-att"].contains(&low.as_str());
+        if known && (!code || val.is_none_or(safe)) {
+            o.push_str(&format!(" {key}"));
+            if let Some(v) = val {
+                o.push_str(&format!("=\"{}\"", v.replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")));
+            }
+        }
+    }
+    None
+}
+
+/// Character references that can hide a URL scheme.
+fn decode(v: &str) -> String {
+    let mut o = String::new();
+    let mut rest = v;
+    while let Some(k) = rest.find("&") {
+        o.push_str(&rest[..k]);
+        rest = &rest[k + 1..];
+        let num = rest.strip_prefix('#').map(|n| match n.strip_prefix(['x', 'X']) {
+            Some(h) => (h, 16, 2),
+            None => (n, 10, 1),
+        });
+        if let Some((n, base, skip)) = num {
+            let len = n.find(|c: char| !c.is_digit(base)).unwrap_or(n.len());
+            o.extend(u32::from_str_radix(&n[..len], base).ok().and_then(char::from_u32));
+            rest = rest[skip + len..].trim_start_matches(';');
+        } else if let Some((r, c)) = [("colon;", ':'), ("Tab;", '\t'), ("NewLine;", '\n')].iter().find_map(|(n, c)| Some((rest.strip_prefix(n)?, *c))) {
+            o.push(c);
+            rest = r;
+        } else {
+            o.push('&');
+        }
+    }
+    o + rest
 }
 
 fn strip(a: &Attrs, keys: &[&str]) -> Attrs {
@@ -872,28 +1078,47 @@ fn emoji(s: &str) -> Option<&'static str> {
 
 /// LaTeX → MathML (rendered natively by browsers); falls back to the source on failure.
 pub fn math(tex: &str, display: bool) -> String {
-    use pulldown_latex::{Parser, RenderConfig, Storage, config::DisplayMode, push_mathml};
+    use pulldown_latex::{Parser, RenderConfig, Storage, config::DisplayMode, event::Content, event::Event, push_mathml};
+    #[derive(Debug)]
+    struct Escaped(String);
+    impl std::fmt::Display for Escaped {
+        fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+    impl std::error::Error for Escaped {}
     let storage = Storage::new();
-    let parser = Parser::new(tex, &storage);
+    // the renderer escapes text, but not error messages, function names and the annotation
+    let parser = Parser::new(tex, &storage).map(|e| match e {
+        Ok(Event::Content(Content::Function(s))) if s.contains(['<', '>', '&']) => Ok(Event::Content(Content::Text(s))),
+        e => e.map_err(|e| Escaped(esc(&e.to_string()))),
+    });
+    let note = esc(tex);
     let mut out = String::new();
-    let cfg = RenderConfig { display_mode: if display { DisplayMode::Block } else { DisplayMode::Inline }, annotation: Some(tex), ..Default::default() };
+    let cfg = RenderConfig { display_mode: if display { DisplayMode::Block } else { DisplayMode::Inline }, annotation: Some(&note), ..Default::default() };
     match push_mathml(&mut out, parser, cfg) {
         Ok(()) => out,
         Err(_) => format!("<span class=\"math\">{}</span>", esc(tex)),
     }
 }
 
-/// 1234.5 → "1234.5", 2.0 → "2", -0.25 → "-0.25" (no float noise).
-fn trim_num(v: f64) -> String {
-    let s = format!("{:.2}", v);
-    let s = s.trim_end_matches('0').trim_end_matches('.');
+/// 1234.5 → "1234.5", 2.0 → "2", -0.25 → "-0.25", with at most `decimals` (no float noise).
+fn trim_num(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
     if s == "-0" { "0".into() } else { s.into() }
 }
 
 /// A number as a sheet shows it: "1,234.5", "(1,234)" (negative), "12 %", "€ 3.20", "1,5" (decimal comma). Text → 0.
 fn chart_num(s: &str) -> f64 {
     let t = s.trim();
-    let neg = t.starts_with('(') && t.ends_with(')') || t.contains('-') || t.contains('−');
+    if let Some(v) = t.parse::<f64>().ok().filter(|v| v.is_finite()) {
+        return v; // also "1E-07"
+    }
+    if t.as_bytes().windows(3).any(|w| w[0].is_ascii_digit() && w[1] == b'-' && w[2].is_ascii_digit()) {
+        return 0.0; // a date or a range
+    }
+    let neg = t.starts_with('(') && t.ends_with(')') || t.chars().take_while(|c| !c.is_ascii_digit()).any(|c| c == '-' || c == '−');
     let body: String = t.chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',').collect();
     let thousands = body.contains('.') || body.split(',').skip(1).all(|g| g.len() == 3) && body.contains(',');
     let body = if thousands { body.replace(',', "") } else { body.replace(',', ".") };

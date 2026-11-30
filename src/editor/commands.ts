@@ -2,7 +2,7 @@
 import { commands, history, schemaList, state, tables } from "../vendor/pm.js";
 import type { model as M, view as V } from "../vendor/pm.js";
 import { schema } from "./schema.ts";
-import { paraIndent, togglePlain } from "./setup.ts";
+import { eachSelected, paraIndent, setBlockAttr, togglePlain } from "./setup.ts";
 
 type View = V.EditorView;
 type Attrs = Record<string, string>;
@@ -27,20 +27,7 @@ export function block(v: View, kind: string) {
 }
 
 /** Set (or clear with "") a Djot attribute on every textblock in the selection. */
-export function blockAttr(v: View, key: string, value: string) {
-  const { from, to } = v.state.selection;
-  const tr = v.state.tr;
-  v.state.doc.nodesBetween(from, to, (n, pos) => {
-    if (!n.isTextblock || !("a" in n.attrs)) return true;
-    const a: Attrs = { ...n.attrs.a };
-    if (value) a[key] = value;
-    else delete a[key];
-    tr.setNodeMarkup(pos, null, { ...n.attrs, a });
-    return false;
-  });
-  v.dispatch(tr);
-  v.focus();
-}
+export const blockAttr = (v: View, key: string, value: string) => run(v, setBlockAttr(key, value));
 
 // ── format painter: copy the caret's inline look, paint it over a selection ──
 /** Links and comments are content, not formatting: the painter leaves them alone. */
@@ -89,24 +76,23 @@ export function setTableStyle(v: View, style: string) {
 
 /** Strip formatting (not links/comments) from the selection. */
 function unformat(s: state.EditorState, tr: state.Transaction) {
-  const { from, to } = s.selection;
-  s.doc.nodesBetween(from, to, (n, pos) => {
-    if (n.isInline) { for (const m of n.marks.filter(paintable)) tr.removeMark(Math.max(pos, from), Math.min(pos + n.nodeSize, to), m); }
+  eachSelected(s, (n, _pos, from, to) => {
+    if (n.isInline) { for (const m of n.marks.filter(paintable)) tr.removeMark(from, to, m); }
   });
   return tr;
 }
 
 export function pasteFormat(v: View, marks: readonly M.Mark[]) {
-  const { from, to, empty } = v.state.selection;
+  const { ranges, empty } = v.state.selection;
   if (empty) return;
   const tr = unformat(v.state, v.state.tr);
-  for (const m of marks) tr.addMark(from, to, m);
+  for (const { $from, $to } of ranges) for (const m of marks) tr.addMark($from.pos, $to.pos, m);
   v.dispatch(tr);
 }
 
 /** Add/replace one key on a `span` mark over the selection (font, size, color, bg …). */
 export function spanAttr(v: View, key: string, value: string) {
-  const { from, to, empty } = v.state.selection;
+  const { empty } = v.state.selection;
   const tr = v.state.tr;
   if (empty) {
     const cur = (v.state.storedMarks ?? v.state.selection.$from.marks()).find((m) => m.type === K.span);
@@ -118,10 +104,8 @@ export function spanAttr(v: View, key: string, value: string) {
     v.dispatch(tr);
     return v.focus();
   }
-  v.state.doc.nodesBetween(from, to, (n, pos) => {
+  eachSelected(v.state, (n, _pos, s, e) => {
     if (!n.isInline) return true;
-    const s = Math.max(pos, from);
-    const e = Math.min(pos + n.nodeSize, to);
     const old = n.marks.find((m) => m.type === K.span && m.attrs.a?.[key] !== undefined) ?? n.marks.find((m) => m.type === K.span && !m.attrs.a?.comment);
     const a: Attrs = { ...(old?.attrs.a ?? {}) };
     if (value) a[key] = value;
@@ -313,36 +297,31 @@ export function footnote(v: View, text: string) {
   v.focus();
 }
 
-/** Footnotes numbered 1…n in reading order of their references, notes sorted the same way at the end. */
+/** Footnotes numbered 1…n in reading order of their references (those inside notes after the text's, unreferenced notes last), notes sorted the same way at the end. */
 export function renumberNotes(tr: state.Transaction): state.Transaction {
   const order = new Map<string, string>();
-  tr.doc.descendants((n) => {
-    if (n.type === N.footnote_ref && !order.has(n.attrs.label)) order.set(n.attrs.label, String(order.size + 1));
-    return n.type !== N.footnote;
-  });
-  const notes: M.Node[] = [];
+  const see = (n: M.Node) => void (order.has(n.attrs.label) || order.set(n.attrs.label, String(order.size + 1)));
+  tr.doc.descendants((n) => (n.type === N.footnote_ref && see(n), n.type !== N.footnote));
+  for (const t of [N.footnote_ref, N.footnote]) tr.doc.descendants((n) => void (n.type === t && see(n)));
   tr.doc.descendants((n, pos) => {
-    if (n.type === N.footnote_ref) tr.setNodeMarkup(pos, null, { label: order.get(n.attrs.label) }); // same size: positions stay valid
-    if (n.type === N.footnote) notes.push(n);
-    return n.type !== N.footnote;
+    if (n.type === N.footnote_ref || n.type === N.footnote) tr.setNodeMarkup(pos, null, { label: order.get(n.attrs.label) }); // same size: positions stay valid
   });
-  // move every note to the end, sorted (unreferenced ones keep their label and go last)
-  const pos: number[] = [];
-  tr.doc.forEach((n, off) => n.type === N.footnote && pos.push(off));
-  for (const p of pos.reverse()) tr.delete(p, p + tr.doc.nodeAt(p)!.nodeSize); // last first: earlier positions unaffected
-  const key = (n: M.Node) => Number(order.get(n.attrs.label) ?? 1e9);
-  for (const n of notes.sort((a, b) => key(a) - key(b))) {
-    tr.insert(tr.doc.content.size, N.footnote.create({ label: order.get(n.attrs.label) ?? n.attrs.label }, n.content));
-  }
+  // move every note to the end, sorted
+  const notes: { pos: number; n: M.Node }[] = [];
+  tr.doc.forEach((n, pos) => n.type === N.footnote && notes.push({ pos, n }));
+  for (const { pos, n } of [...notes].reverse()) tr.delete(pos, pos + n.nodeSize); // last first: earlier positions unaffected
+  for (const { n } of notes.sort((a, b) => a.n.attrs.label - b.n.attrs.label)) tr.insert(tr.doc.content.size, n);
   return tr;
 }
 
 export function comment(v: View, text: string, by: string) {
-  const { from, to, empty } = v.state.selection;
+  const { ranges, empty } = v.state.selection;
   if (empty || !text) return;
   const a: Attrs = { comment: text, at: new Date().toISOString().slice(0, 10) };
   if (by) a.by = by;
-  v.dispatch(v.state.tr.addMark(from, to, K.span.create({ a })));
+  const tr = v.state.tr;
+  for (const { $from, $to } of ranges) tr.addMark($from.pos, $to.pos, K.span.create({ a }));
+  v.dispatch(tr);
   v.focus();
 }
 
@@ -350,7 +329,7 @@ export function comment(v: View, text: string, by: string) {
 export function resolveComment(v: View) {
   const { from, to } = v.state.selection;
   const tr = v.state.tr;
-  v.state.doc.nodesBetween(Math.max(0, from - 1), to + 1, (n, pos) => {
+  v.state.doc.nodesBetween(Math.max(0, from - 1), Math.min(to + 1, v.state.doc.content.size), (n, pos) => {
     for (const m of n.marks) if (m.type === K.span && m.attrs.a?.comment) tr.removeMark(pos, pos + n.nodeSize, m);
     return true;
   });
@@ -363,10 +342,9 @@ export function settleChanges(v: View, accept: boolean) {
   const dels: [number, number][] = [];
   v.state.doc.descendants((n, pos) => {
     if (!n.isInline) return true;
-    const ins = n.marks.find((m) => m.type === K.ins && m.attrs.a?.by !== undefined);
-    const del = n.marks.find((m) => m.type === K.del && m.attrs.a?.by !== undefined);
-    if (ins) accept ? tr.removeMark(pos, pos + n.nodeSize, ins) : dels.push([pos, pos + n.nodeSize]);
-    if (del) accept ? dels.push([pos, pos + n.nodeSize]) : tr.removeMark(pos, pos + n.nodeSize, del);
+    const of = (t: M.MarkType) => n.marks.filter((m) => m.type === t && m.attrs.a?.by !== undefined); // two authors' marks may stack
+    if (of(accept ? K.del : K.ins).length) dels.push([pos, pos + n.nodeSize]);
+    else for (const m of of(accept ? K.ins : K.del)) tr.removeMark(pos, pos + n.nodeSize, m);
     return true;
   });
   for (const [a, b] of dels.reverse()) tr.delete(tr.mapping.map(a), tr.mapping.map(b));

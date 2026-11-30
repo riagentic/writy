@@ -23,8 +23,8 @@ export const split = (tpl: string): Parts => {
   const p = tpl.trim() ? tpl.split("|").map((s) => s.trim()) : [];
   return p.length === 1 ? ["", p[0], ""] : p.length === 2 ? [p[0], "", p[1]] : [p[0] ?? "", p[1] ?? "", p[2] ?? ""];
 };
-/** Three parts → template ("" when all empty). */
-export const join = (p: Parts): string => p.some((s) => s.trim()) ? p.map((s) => s.trim()).join(" | ") : "";
+/** Three parts → template ("" when all empty). `|` separates the parts, so a typed one becomes `¦`. */
+export const join = (p: Parts): string => p.some((s) => s.trim()) ? p.map((s) => s.trim().replace(/\|/g, "¦")).join(" | ") : "";
 
 const close = () => hfOpen.set(false);
 
@@ -74,6 +74,8 @@ export default function HeaderFooter(): JSX.Element {
         class="jw-modal jw-hfdlg"
         role="dialog"
         aria-label="Header & footer"
+        aria-modal="true"
+        tabIndex={-1}
         ref={box}
         onKeyDown={(e: KeyboardEvent) => e.key === "Escape" ? close() : e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT" && ok()}
       >

@@ -33,6 +33,9 @@ export default function ReviewPane(): JSX.Element {
             tabIndex={0}
             aria-label={`${LABEL[n.kind]}: ${short(n.text || n.quote, 40)}`}
             onClick={() => v && jump(v, n)}
+            onKeyDown={(e: KeyboardEvent) => {
+              if (v && e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) (e.preventDefault(), jump(v, n));
+            }}
           >
             <div class="jw-note-meta">
               <b>{LABEL[n.kind]}</b>

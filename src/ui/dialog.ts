@@ -20,6 +20,7 @@ function modal<T>(
     const box = h("div", "jw-modal");
     box.setAttribute("role", role);
     box.setAttribute("aria-modal", "true");
+    box.tabIndex = -1; // a click on the text keeps focus inside, so Escape and Tab still work
     box.setAttribute("aria-label", title);
     const was = document.activeElement as HTMLElement | null;
     const done = (v: T | null) => {

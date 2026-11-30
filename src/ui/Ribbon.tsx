@@ -1,6 +1,6 @@
 // The Word-style ribbon: File · Home · Insert · Layout · Review · View.
 import type { JSX } from "aio";
-import { useLocal } from "aio/air";
+import { onCleanup, onMount, useLocal, useRef } from "aio/air";
 import { Icon } from "./icons.tsx";
 import { prefs } from "../cell/prefs.ts";
 import * as C from "../editor/commands.ts";
@@ -17,6 +17,7 @@ import { lastRange } from "../editor/sheetview.ts";
 import { backstage, findMode, hfOpen, painter, previewOpen, reviewPane, settingsOpen } from "./state.ts";
 import ColorPick from "./ColorPick.tsx";
 import TablePick from "./TablePick.tsx";
+import { keepsPeek } from "./popover.ts";
 import { showShortcuts } from "./shortcuts.ts";
 import { present } from "./Slideshow.tsx";
 import { setZoom, zoomBy, zoomFit } from "./zoom.ts";
@@ -869,12 +870,18 @@ function tabKeys(e: KeyboardEvent) {
 export default function Ribbon(): JSX.Element {
   const [tab, setTab] = useLocal<string>("Home");
   const [peek, setPeek] = useLocal(false); // collapsed ribbon: a tab click shows it until the next command
+  const root = useRef<HTMLElement | null>(null);
+  onMount(() => {
+    const away = (e: Event) => !root.current?.contains(e.target as Node) && setPeek(false);
+    addEventListener("pointerdown", away, true);
+    onCleanup(() => removeEventListener("pointerdown", away, true));
+  });
   const act = doc.active.value;
   const ctx = act.node === "shape" ? "Shape" : act.node === "image" ? "Picture" : act.table ? "Table" : "";
   const tabs: string[] = [...TABS, ...(ctx ? [ctx] : [])];
   const cur = CTX.includes(tab) && tab !== ctx ? "Home" : tab;
   return (
-    <header class="jw-ribbon">
+    <header class="jw-ribbon" ref={root}>
       <nav class="jw-tabs" role="tablist" aria-label="Ribbon" onKeyDown={tabKeys}>
         <button type="button" class="jw-tab file" role="tab" tabIndex={-1} aria-label="File" onClick={() => backstage.set(true)}>File</button>
         {tabs.map((t) => (
@@ -909,7 +916,7 @@ export default function Ribbon(): JSX.Element {
       {prefs.ribbonMin && !peek ? null : (
         <div
           class={prefs.ribbonMin ? "jw-ribbon-peek" : ""}
-          onClick={() => prefs.ribbonMin && setTimeout(() => setPeek(false), 0)}
+          onClick={(e: MouseEvent) => prefs.ribbonMin && !keepsPeek(e.target as Element) && setTimeout(() => setPeek(false), 0)}
           onKeyDown={(e: KeyboardEvent) => prefs.ribbonMin && e.key === "Escape" && setPeek(false)}
         >
           {cur === "Home"

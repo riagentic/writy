@@ -11,12 +11,17 @@
   M.before(bk);
   bk.append(sh, M);
   const BLK = ":scope>:is(p,ul,ol,div,blockquote,pre,table,figure,dl,h1,h2,h3,h4,h5,h6,section,nav,hr)";
+  // a list breaks between its items (and inside an item between its blocks)
   const open = (e) =>
-    (/^(UL|OL|LI|BLOCKQUOTE|DL|DD)$/.test(e.tagName) || e.matches("div:not(.jw-chart,.jw-anchor,.page-break),section.footnotes")) && !!e.querySelector(BLK);
+    /^(UL|OL|DL)$/.test(e.tagName) ||
+    (/^(LI|BLOCKQUOTE|DD)$/.test(e.tagName) || e.matches("div:not(.jw-chart,.jw-anchor,.page-break),section.footnotes")) && !!e.querySelector(BLK);
   // a long table breaks between body rows: never before the first one or across a rowspan; the header rows repeat
   const live = (s) => s ? [...s.rows].filter((r) => !r.matches(".jw-pg,.jw-pg-head")) : [];
   const rows = (t, o) => {
-    const tu = o[o.length - 1], hd = live(t.tHead), bd = live(t.tBodies[0]), n = Math.max(1, ...[...hd, ...bd].map((r) => [...r.cells].reduce((s, c) => s + c.colSpan, 0)));
+    const tu = o[o.length - 1],
+      hd = live(t.tHead),
+      bd = live(t.tBodies[0]),
+      n = Math.max(1, ...[...hd, ...bd].map((r) => [...r.cells].reduce((s, c) => s + c.colSpan, 0)));
     let cv = 0;
     bd.forEach((e, i) => {
       if (i > 0 && i > cv) o.push({ e, f: false, r: { n, hd } });
@@ -55,7 +60,7 @@
   };
   const hf = (t, n, N) => {
     if (!t || !t.trim()) return null;
-    const p = t.split("|").map((s) => s.trim().replace(/\{title\}/g, c.title).replace(/\{pages\}/g, N).replace(/\{page\}/g, n));
+    const p = t.split("|").map((s) => s.trim().replace(/\{(title|pages|page)\}/g, (_, k) => ({ title: c.title, pages: N, page: n })[k]));
     return p.length == 1 ? ["", p[0], ""] : p.length == 2 ? [p[0], "", p[1]] : p.slice(0, 3);
   };
   const spec = new Map();

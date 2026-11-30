@@ -9,27 +9,40 @@ export const colLetters = (i: number): string => {
   return s;
 };
 
-// sheet! (optional, maybe quoted) · $? COL · $? ROW — not part of a longer name, not a function call
-const REF = /(?<![\p{L}\p{N}_.$])((?:'[^']+'|[\p{L}_][\p{L}\p{N}_]*)!)?(\$?)([A-Za-z]{1,3})(\$?)(\d{1,7})(?![\p{L}\p{N}_(!])/gu;
+// sheet! (optional, maybe quoted) · $? COL · $? ROW — not part of a longer name, not a function call; `:` and a second one = a range
+const ONE = "((?:'[^']+'|[\\p{L}_][\\p{L}\\p{N}_]*)!)?(\\$?)([A-Za-z]{1,3})(\\$?)(\\d{1,7})(?![\\p{L}\\p{N}_(!])";
+const REF = new RegExp(`(?<![\\p{L}\\p{N}_.$])${ONE}(?::${ONE})?`, "gu");
 
 type Ref = { sheet: string | null; absC: boolean; col: number; absR: boolean; row: number };
 const unq = (s: string) => s.replace(/^'|'$/g, "");
+const refOf = (sh: string | undefined, ac: string, c: string, ar: string, r: string): Ref => ({
+  sheet: sh ? unq(sh.slice(0, -1)) : null,
+  absC: !!ac,
+  col: colIndex(c),
+  absR: !!ar,
+  row: +r - 1,
+});
+const write = (r: Ref, named: boolean): string => {
+  const name = !named || r.sheet === null ? "" : /^[\p{L}_][\p{L}\p{N}_]*$/u.test(r.sheet) ? `${r.sheet}!` : `'${r.sheet}'!`;
+  return `${name}${r.absC ? "$" : ""}${colLetters(r.col)}${r.absR ? "$" : ""}${r.row + 1}`;
+};
 
-/** Rewrite every reference outside string literals. `f` returns the new ref, or null for #REF!. */
-function mapRefs(formula: string, f: (r: Ref, inRange: "start" | "end" | null) => Ref | null): string {
+/** Rewrite every reference outside string literals. `f` returns the new ref, or null for #REF!; a range's ends see each other (`other`). */
+function mapRefs(formula: string, f: (r: Ref, inRange: "start" | "end" | null, other?: Ref) => Ref | null): string {
   if (!formula.startsWith("=")) return formula;
   // split on string literals so "A1" inside quotes is never touched
   return formula.split(/("(?:[^"]|"")*")/).map((part, i) => {
     if (i % 2) return part;
-    return part.replace(REF, (m, sh: string | undefined, ac: string, c: string, ar: string, r: string, off: number, all: string) => {
-      const before = all.slice(0, off);
-      const after = all.slice(off + m.length);
-      const inRange = after.startsWith(":") ? "start" : before.endsWith(":") ? "end" : null;
-      const ref: Ref = { sheet: sh ? unq(sh.slice(0, -1)) : null, absC: !!ac, col: colIndex(c), absR: !!ar, row: +r - 1 };
-      const out = f(ref, inRange);
-      if (!out) return "#REF!";
-      const name = out.sheet === null ? "" : /^[\p{L}_][\p{L}\p{N}_]*$/u.test(out.sheet) ? `${out.sheet}!` : `'${out.sheet}'!`;
-      return `${name}${out.absC ? "$" : ""}${colLetters(out.col)}${out.absR ? "$" : ""}${out.row + 1}`;
+    return part.replace(REF, (_m, sh, ac, c, ar, r, sh2, ac2, c2, ar2, r2) => {
+      const a = refOf(sh, ac, c, ar, r);
+      if (!c2) {
+        const out = f(a, null);
+        return out ? write(out, true) : "#REF!";
+      }
+      const b = refOf(sh2, ac2, c2, ar2, r2);
+      b.sheet ??= a.sheet; // in S!A1:B2 the end is on S too
+      const x = f(a, "start", b), y = f(b, "end", a);
+      return x && y ? `${write(x, true)}:${write(y, !!sh2)}` : "#REF!";
     });
   }).join("");
 }
@@ -38,12 +51,12 @@ export type Edit = { sheet: string; axis: "row" | "col"; at: number; count: numb
 
 /**
  * A row/column insert (count > 0) or delete (count < 0) at 0-based index `at` in sheet `edit.sheet`, seen from a formula
- * living in sheet `home`. References after the edit move; a single reference to a deleted cell becomes #REF!; a range
- * that loses an end shrinks. `cell` (the formula's own position, in `edit.sheet`) lets a totals formula below a range grow
+ * living in sheet `home`. References after the edit move; a single reference to a deleted cell, or a range deleted
+ * whole, becomes #REF!; a range that loses an end shrinks. `cell` (the formula's own position, in `edit.sheet`) lets a totals formula below a range grow
  * it when a row is inserted right after the range's last row (the "add an item to the list" case).
  */
 export function shiftRefs(formula: string, home: string, edit: Edit, cell?: { r: number; c: number }): string {
-  return mapRefs(formula, (r, inRange) => {
+  return mapRefs(formula, (r, inRange, other) => {
     if ((r.sheet ?? home) !== edit.sheet) return r;
     const k = edit.axis === "row" ? "row" : "col";
     const v = r[k];
@@ -54,6 +67,7 @@ export function shiftRefs(formula: string, home: string, edit: Edit, cell?: { r:
     if (v < edit.at) return r;
     if (v >= edit.at + n) return { ...r, [k]: v - n };
     // inside the deleted block
+    if (other && other[k] >= edit.at && other[k] < edit.at + n) return null;
     if (inRange === "start") return { ...r, [k]: edit.at };
     if (inRange === "end") return edit.at > 0 ? { ...r, [k]: edit.at - 1 } : null;
     return null;
@@ -97,7 +111,7 @@ export function cycleRef(text: string, caret: number): { text: string; caret: nu
 }
 
 /** A sheet name as a Writy sheet id (letters, digits, `_`; never starting with a digit). */
-export const sheetIdOf = (name: string): string => name.replace(/[^\p{L}\p{N}_]/gu, "_").replace(/^(?=\d)|^$/, "S");
+export const sheetIdOf = (name: string): string => name.replace(/[^\p{L}\p{N}_]/gu, "_").replace(/^(?=\d)|^$/, "S").replace(/^[A-Za-z]{1,3}\d+$/, "$&_"); // Q1 would be a cell
 
 /**
  * A LibreOffice Calc formula (as its CSV export writes it) in Writy syntax: `$Sales.B4` / `$'Costs 2026'.B4` → `Sales!B4` /

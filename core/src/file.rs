@@ -2,6 +2,7 @@
 use crate::ast::Node;
 use crate::html::{Att, Ctx, esc, meta};
 use crate::{sheet, theme, write};
+use base64::Engine;
 
 pub const GENERATOR: &str = "Writy 0.1";
 
@@ -52,10 +53,60 @@ fn shift(s: &str, add: bool) -> String {
     o
 }
 
-const STALE: &str = r#"<script>(()=>{let h=0x811c9dc5;for(const b of new TextEncoder().encode(document.getElementById("jw-src").textContent))h=Math.imul(h^b,16777619)>>>0;const m=document.querySelector('meta[name="jw-hash"]');if(m&&h.toString(16)!==m.content){const d=document.createElement("div");d.className="jw-stale";d.textContent="This document's source was edited outside Writy — open it in Writy to refresh this view.";document.body.prepend(d)}})()</script>"#;
+const STALE: &str = r#"(()=>{let h=0x811c9dc5;for(const b of new TextEncoder().encode(document.getElementById("jw-src").textContent))h=Math.imul(h^b,16777619)>>>0;const m=document.querySelector('meta[name="jw-hash"]');if(m&&h.toString(16)!==m.content){const d=document.createElement("div");d.className="jw-stale";d.textContent="This document's source was edited outside Writy — open it in Writy to refresh this view.";document.body.prepend(d)}})()"#;
 
 /// Print layout in the browser: splits the static page into sheets with header/footer (view only; printing uses @page).
 const PAGER: &str = include_str!("pager.js");
+
+/// SHA-256 (FIPS 180-4), for the script hashes of the Content-Security-Policy.
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let primes = || (2u64..).filter(|n| (2..*n).take_while(|d| d * d <= *n).all(|d| n % d != 0));
+    // first 32 fraction bits of the cube (k) / square (h) roots of the primes
+    let root = |p: u64, e: u32| {
+        let (mut lo, mut hi) = (0u128, 1u128 << 40);
+        while hi - lo > 1 {
+            let m = (lo + hi) / 2;
+            if m.pow(e) <= (p as u128) << (32 * e) { lo = m } else { hi = m }
+        }
+        lo as u32
+    };
+    let k: Vec<u32> = primes().take(64).map(|p| root(p, 3)).collect();
+    let mut h: Vec<u32> = primes().take(8).map(|p| root(p, 2)).collect();
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    msg.resize((msg.len() + 8).next_multiple_of(64) - 8, 0);
+    msg.extend((data.len() as u64 * 8).to_be_bytes());
+    for block in msg.chunks(64) {
+        let mut w: Vec<u32> = block.chunks(4).map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]])).collect();
+        for i in 16..64 {
+            let (x, y) = (w[i - 15], w[i - 2]);
+            let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ (x >> 3);
+            let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ (y >> 10);
+            w.push(w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1));
+        }
+        let mut v = h.clone();
+        for i in 0..64 {
+            let (a, e) = (v[0], v[4]);
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let t1 = v[7].wrapping_add(s1).wrapping_add((e & v[5]) ^ (!e & v[6])).wrapping_add(k[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let t2 = s0.wrapping_add((a & v[1]) ^ (a & v[2]) ^ (v[1] & v[2]));
+            v.rotate_right(1);
+            v[0] = t1.wrapping_add(t2);
+            v[4] = v[4].wrapping_add(t1);
+        }
+        h.iter_mut().zip(v).for_each(|(x, y)| *x = x.wrapping_add(y));
+    }
+    let mut out = [0; 32];
+    out.chunks_mut(4).zip(h).for_each(|(o, x)| o.copy_from_slice(&x.to_be_bytes()));
+    out
+}
+
+/// Only Writy's own inline scripts may run in the saved file; styles, pictures, fonts and media are not restricted.
+fn csp(scripts: &[&str]) -> String {
+    let hashes: String = scripts.iter().map(|s| format!(" 'sha256-{}'", base64::engine::general_purpose::STANDARD.encode(sha256(s.as_bytes())))).collect();
+    format!("<meta http-equiv=\"Content-Security-Policy\" content=\"script-src{hashes}; object-src 'none'; base-uri 'none'\">\n")
+}
 
 /// Prepare a document for saving: evaluate sheets and refresh cached `calc` values.
 pub fn finalize(mut doc: Node) -> Node {
@@ -97,6 +148,8 @@ pub fn build(doc: Node, atts: &[Att]) -> String {
     } else {
         String::new()
     };
+    let scripts = [STALE, PAGER.trim()];
+    let policy = csp(&scripts[..if paged { 2 } else { 1 }]);
     let pager = if paged { format!("<script>{}</script>\n", PAGER.trim()) } else { String::new() };
     let lang = m.get("lang").cloned().unwrap_or_else(|| "en".into());
     let stored = format!("\n{}\n", escape_script(&src));
@@ -114,7 +167,7 @@ pub fn build(doc: Node, atts: &[Att]) -> String {
         }
     }
     format!(
-        "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<meta name=\"generator\" content=\"{GENERATOR}\">\n<meta name=\"jw-hash\" content=\"{}\">\n{head_meta}<title>{}</title>\n<style>{}</style>\n</head>\n<body>\n<script type=\"text/x-djot\" id=\"jw-src\">{stored}</script>\n<main class=\"jw-page\"{pages}>\n{body}</main>\n{extra}{STALE}\n{pager}</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"{}\">\n<head>\n<meta charset=\"utf-8\">\n{policy}<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<meta name=\"generator\" content=\"{GENERATOR}\">\n<meta name=\"jw-hash\" content=\"{}\">\n{head_meta}<title>{}</title>\n<style>{}</style>\n</head>\n<body>\n<script type=\"text/x-djot\" id=\"jw-src\">{stored}</script>\n<main class=\"jw-page\"{pages}>\n{body}</main>\n{extra}<script>{STALE}</script>\n{pager}</body>\n</html>\n",
         esc(&lang),
         fnv(&stored),
         esc(&title),
@@ -164,7 +217,8 @@ fn unent(s: &str) -> String {
 /// Read a Writy `.html` file back into source + attachments.
 pub fn read(html: &str) -> Opened {
     let mut o = Opened::default();
-    let mut pos = 0;
+    let mut pos = html.find("</head>").unwrap_or(0); // the head holds no source, only text that may look like it
+    let mut src_end = 0;
     // every <script …> block
     while let Some(i) = html[pos..].find("<script") {
         let start = pos + i;
@@ -179,7 +233,14 @@ pub fn read(html: &str) -> Opened {
         let body = &html[body_start..body_start + end];
         pos = body_start + end + 8;
         let id = attr(tag, "id").unwrap_or("");
+        if id == "jw-src" && o.native {
+            continue; // the first one is the source
+        }
+        if id != "jw-src" && !id.starts_with("att:") {
+            pos = body_start;
+        }
         if id == "jw-src" {
+            src_end = pos;
             o.native = true;
             let want = html.find("name=\"jw-hash\" content=\"").map(|i| {
                 let s = i + 24;
@@ -195,8 +256,8 @@ pub fn read(html: &str) -> Opened {
             o.atts.push(Att { name: unent(name), mime: mime.trim_end_matches(";base64").to_string(), b64: body.split_whitespace().collect() });
         }
     }
-    // media rendered inline: <img|video|audio … data-att="name" src="data:mime;base64,…">
-    let mut pos = 0;
+    // media rendered inline (text in the source is not): <img|video|audio … data-att="name" src="data:mime;base64,…">
+    let mut pos = src_end;
     while let Some(i) = html[pos..].find("data-att=\"") {
         let at = pos + i;
         let tag_start = html[..at].rfind('<').unwrap_or(0);

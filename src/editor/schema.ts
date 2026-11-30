@@ -38,6 +38,9 @@ export function domAttrs(a: Attrs, extraClass = ""): Record<string, string> {
   return out;
 }
 
+/** Tight lists show without gaps, as in the saved file. */
+const tight = (n: M.Node): Record<string, string> => (n.attrs.tight ? { "data-tight": "" } : {});
+
 // ── pasting from other apps: keep meaningful formatting, drop noise ──
 
 const BORING = /^(rgba?\(0, 0, 0(, 1)?\)|black|#000(000)?|transparent|rgba\(0, 0, 0, 0\)|rgb\(255, 255, 255\)|white|#fff(fff)?|inherit|initial|windowtext)$/i;
@@ -89,10 +92,11 @@ const tableNodes = tables.tableNodes({
         if (v) at.style = String(at.style ?? "") + `vertical-align:${v};`;
       },
     },
+    a: { default: {} as Attrs }, // any other Djot attributes of the cell
   },
 });
-// table-level attrs: caption + passthrough; the table style (`class`: banded / minimal / plain) shows in the editor too
-(tableNodes.table as M.NodeSpec).attrs = { caption: { default: "" }, ...A };
+// table-level attrs: caption (`cap`: its inline XAST as loaded) + passthrough; the table style (`class`: banded / minimal / plain) shows in the editor too
+(tableNodes.table as M.NodeSpec).attrs = { caption: { default: "" }, cap: { default: null }, ...A };
 (tableNodes.table as M.NodeSpec).toDOM = (n): DOMOut => ["table", domAttrs(n.attrs.a), ["tbody", 0]];
 
 const nodes: Record<string, M.NodeSpec> = {
@@ -139,6 +143,7 @@ const nodes: Record<string, M.NodeSpec> = {
   page_break: {
     group: "block",
     atom: true,
+    attrs: A,
     parseDOM: [{ tag: "div.page-break" }],
     toDOM: (): DOMOut => ["div", { class: "jw-pagebreak", contenteditable: "false" }, "Page break"],
   },
@@ -147,7 +152,7 @@ const nodes: Record<string, M.NodeSpec> = {
     group: "block",
     attrs: { marker: { default: "-" }, task: { default: false }, tight: { default: true }, ...A },
     parseDOM: [{ tag: "ul" }],
-    toDOM: (n): DOMOut => ["ul", domAttrs(n.attrs.a, n.attrs.task ? "task-list" : ""), 0],
+    toDOM: (n): DOMOut => ["ul", { ...domAttrs(n.attrs.a, n.attrs.task ? "task-list" : ""), ...tight(n) }, 0],
   },
   ordered_list: {
     content: "list_item+",
@@ -156,7 +161,7 @@ const nodes: Record<string, M.NodeSpec> = {
     parseDOM: [{ tag: "ol", getAttrs: (d) => ({ start: Number((d as HTMLElement).getAttribute("start") ?? 1) }) }],
     toDOM: (n): DOMOut => {
       const ty = (n.attrs.marker as string).replace(/[^1aAiI]/g, "") || "1";
-      return ["ol", { start: String(n.attrs.start), type: ty, ...domAttrs(n.attrs.a) }, 0];
+      return ["ol", { start: String(n.attrs.start), type: ty, ...domAttrs(n.attrs.a), ...tight(n) }, 0];
     },
   },
   list_item: {
@@ -174,8 +179,11 @@ const nodes: Record<string, M.NodeSpec> = {
     group: "block",
     defining: true,
     attrs: { class: { default: "" }, ...A },
-    parseDOM: [{ tag: "div.jw-div" }],
-    toDOM: (n): DOMOut => ["div", { ...domAttrs(n.attrs.a, "jw-div " + n.attrs.class), "data-label": n.attrs.class }, 0],
+    parseDOM: [{ tag: "div.jw-div" }, { tag: "figure.jw-div" }],
+    // a real <figure>, so the theme's figure rules apply
+    toDOM: (
+      n,
+    ): DOMOut => [n.attrs.class === "figure" ? "figure" : "div", { ...domAttrs(n.attrs.a, "jw-div " + n.attrs.class), "data-label": n.attrs.class }, 0],
   },
   slide: {
     content: "block+",
@@ -211,7 +219,7 @@ const nodes: Record<string, M.NodeSpec> = {
       ...A,
     },
   },
-  toc: { group: "block", atom: true, attrs: { depth: { default: "3" } } },
+  toc: { group: "block", atom: true, attrs: { depth: { default: "3" }, ...A } },
   ...tableNodes,
   text: { group: "inline" },
   hard_break: { inline: true, group: "inline", selectable: false, parseDOM: [{ tag: "br" }], toDOM: (): DOMOut => ["br"] },
@@ -248,6 +256,14 @@ const nodes: Record<string, M.NodeSpec> = {
     attrs: { format: { default: "html" }, text: { default: "" } },
     toDOM: (n): DOMOut => ["code", { class: "jw-raw-inline" }, n.attrs.text],
   },
+  // a span (`[]{#here}`) or link without text; as text it would vanish
+  anchor: {
+    inline: true,
+    group: "inline",
+    atom: true,
+    attrs: { href: { default: null }, ...A },
+    toDOM: (n): DOMOut => ["span", { ...domAttrs(n.attrs.a, "jw-bookmark"), title: n.attrs.href ?? "Anchor" }, "⚓"],
+  },
 };
 
 const marks: Record<string, M.MarkSpec> = {
@@ -274,7 +290,7 @@ const marks: Record<string, M.MarkSpec> = {
   // excludes "": a tracked insertion / deletion (attrs.a.by) sits beside plain underline / strikethrough instead of replacing it
   ins: { attrs: A, excludes: "", parseDOM: [{ tag: "ins" }, { tag: "u" }], toDOM: (m): DOMOut => ["ins", { title: m.attrs.a?.by ?? "" }, 0] },
   del: { attrs: A, excludes: "", parseDOM: [{ tag: "del" }, { tag: "s" }], toDOM: (m): DOMOut => ["del", { title: m.attrs.a?.by ?? "" }, 0] },
-  code: { attrs: A, excludes: "_", parseDOM: [{ tag: "code" }], toDOM: (): DOMOut => ["code", 0] },
+  code: { attrs: A, code: true, parseDOM: [{ tag: "code" }], toDOM: (): DOMOut => ["code", 0] },
   // generic span: colour, font, size, comments, classes … several may stack
   span: {
     attrs: A,
@@ -307,6 +323,16 @@ function withAttrs(out: DOMOut, extra: Record<string, string>): DOMOut {
   return (isAttrs ? [tag, { ...(second as object), ...extra }, ...rest] : [tag, extra, ...(second === undefined ? [] : [second]), ...rest]) as DOMOut;
 }
 
+/** The attrs a copy carries; a damaged value is ignored (false = this rule does not match). */
+const ownAttrs = (s = "{}"): Record<string, unknown> | false => {
+  try {
+    const v = JSON.parse(s);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : false;
+  } catch {
+    return false;
+  }
+};
+
 function fidelity<T extends Spec>(specs: Record<string, T>, inline: (s: T) => boolean): Record<string, T> {
   const out: Record<string, T> = {};
   for (const [name, spec] of Object.entries(specs)) {
@@ -315,7 +341,7 @@ function fidelity<T extends Spec>(specs: Record<string, T>, inline: (s: T) => bo
       continue;
     }
     const toDOM = (spec.toDOM ?? (() => [inline(spec) ? "span" : "div", { class: `jw-atom-${name}` }])) as (n: M.Node | M.Mark, x?: unknown) => DOMOut;
-    const own = { tag: `[data-jw-t="${name}"]`, priority: 100, getAttrs: (d: HTMLElement) => JSON.parse(d.dataset.jw ?? "{}") };
+    const own = { tag: `[data-jw-t="${name}"]`, priority: 100, getAttrs: (d: HTMLElement) => ownAttrs(d.dataset.jw) };
     out[name] = {
       ...spec,
       toDOM: (n: M.Node | M.Mark, x?: unknown) => withAttrs(toDOM(n, x), tagged(name, n.attrs)),

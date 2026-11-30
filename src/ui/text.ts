@@ -33,6 +33,9 @@ export function parseTable(text: string): string[][] {
   return rows;
 }
 
+/** Clipboard text → rows: tabs separate cells (as spreadsheets copy them); a comma is text or a decimal comma. */
+export const parsePaste = (text: string): string[][] => text.includes("\t") ? parseTable(text) : text.split("\n").map((l) => [l]);
+
 /** The decimal separator of the reader's locale ("." or ","). */
 let dec = "";
 export const decimalSep = (): string => (dec ||= new Intl.NumberFormat().formatToParts(1.5).find((p) => p.type === "decimal")?.value ?? ".");

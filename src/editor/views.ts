@@ -81,11 +81,13 @@ class MediaView extends Atom {
     const x0 = e.clientX;
     const w0 = media.getBoundingClientRect().width / getZoom();
     const max = (this.view.dom as HTMLElement).clientWidth - 2; // never wider than the text column
-    const mv = (ev: MouseEvent) => (media.style.width = `${Math.min(max, Math.max(24, w0 + (ev.clientX - x0) / getZoom()))}px`);
+    let w = 0; // px; 0 = not dragged
+    const mv = (ev: MouseEvent) => (media.style.width = `${w = Math.min(max, Math.max(24, w0 + (ev.clientX - x0) / getZoom()))}px`);
     const up = () => {
       removeEventListener("mousemove", mv);
       removeEventListener("mouseup", up);
-      const mm = (parseFloat(media.style.width) / MM).toFixed(1).replace(/\.0$/, "");
+      if (!w) return;
+      const mm = (w / MM).toFixed(1).replace(/\.0$/, "");
       const { height: _h, ...a } = this.node.attrs.a as Record<string, string>; // keep the aspect ratio
       setAttrs(this.view, this.getPos, this.node, { a: { ...a, width: `${mm}mm` } });
       const pos = this.getPos(); // the picture stays selected, like Word
@@ -439,6 +441,7 @@ function svgPicture(src: string): HTMLImageElement | null {
 class TocView extends Atom {
   constructor(n: M.Node, v: V.EditorView, p: GetPos) {
     super(n, v, p, "nav", "jw-toc");
+    this.dom.dataset.label = "contents";
     this.off = subscribe(() => this.draw());
     this.draw();
   }
@@ -468,7 +471,7 @@ class TocView extends Atom {
       ol.append(li);
     });
     this.dom.textContent = "";
-    this.dom.append(h("div", "jw-toc-title", "Contents"), ol);
+    this.dom.append(ol);
   }
 }
 

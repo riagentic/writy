@@ -2,7 +2,7 @@
 import type { JSX } from "aio";
 import { onCleanup, onMount, useRef } from "aio/air";
 import { cmCommands, cmLanguage, cmSearch, cmState, cmView, lezerHighlight } from "../vendor/pm.js";
-import { applySource, doc, setSourceOpen } from "../editor/session.ts";
+import { applySource, doc, onSourcePane, setSourceOpen } from "../editor/session.ts";
 
 const t = lezerHighlight.tags;
 
@@ -69,6 +69,20 @@ export default function SourcePane(): JSX.Element {
   let cm: cmView.EditorView | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let echo = false;
+  const flush = () => {
+    if (timer === undefined || !cm) return;
+    clearTimeout(timer);
+    timer = undefined;
+    const e = applySource(cm.state.doc.toString());
+    if (err.current) err.current.textContent = e ?? "";
+  };
+  const show = () => {
+    const next = doc.source.peek();
+    if (!cm || next === cm.state.doc.toString()) return;
+    echo = true;
+    cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: next } });
+    echo = false;
+  };
   onMount(() => {
     setSourceOpen(true);
     cm = new cmView.EditorView({
@@ -87,24 +101,25 @@ export default function SourcePane(): JSX.Element {
           cmView.EditorView.updateListener.of((u) => {
             if (!u.docChanged || echo) return;
             clearTimeout(timer);
-            timer = setTimeout(() => {
-              const e = applySource(u.state.doc.toString());
-              if (err.current) err.current.textContent = e ?? "";
-            }, 400);
+            timer = setTimeout(flush, 400);
           }),
         ],
       }),
     });
-    const off = doc.source.subscribe(() => {
-      if (!cm || cm.hasFocus) return;
-      const next = doc.source.peek();
-      if (next === cm.state.doc.toString()) return;
-      echo = true;
-      cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: next } });
-      echo = false;
+    const off = doc.source.subscribe(() => void (cm?.hasFocus || show()));
+    onSourcePane({
+      flush,
+      reset: () => {
+        clearTimeout(timer);
+        timer = undefined;
+        if (err.current) err.current.textContent = "";
+        show();
+      },
     });
     onCleanup(() => {
       off();
+      flush();
+      onSourcePane(null);
       setSourceOpen(false);
       cm?.destroy();
     });

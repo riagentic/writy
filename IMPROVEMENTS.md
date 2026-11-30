@@ -27,9 +27,9 @@ code-level gap audit (112 items) plus hands-on testing. Each batch ships with te
 
 ## Batch 2 — sheets people can actually work in
 
-✅ done: range selection, copy / cut / paste (also TSV / CSV), Delete clears a range, Ctrl+D / Ctrl+R, sort, column width, format gallery, click-to-reference,
-error tooltips, Sum / Average / Count, cell bold / italic / alignment / fill / text colour (Ctrl+B / Ctrl+I; a styled column styles new rows; kept in the saved
-file), function hints with Tab completion (60 common functions). Formats and styles move with sorted rows. ⬜ left: cell styles in .docx / .odt exports.
+✅ done: range selection, copy / cut / paste (also TSV), Delete clears a range, Ctrl+D / Ctrl+R, sort, column width, format gallery, click-to-reference, error
+tooltips, Sum / Average / Count, cell bold / italic / alignment / fill / text colour (Ctrl+B / Ctrl+I; a styled column styles new rows; kept in the saved file),
+function hints with Tab completion (60 common functions). Formats and styles move with sorted rows. ⬜ left: cell styles in .docx / .odt exports.
 
 Range selection (Shift+arrows / Shift+click / drag) · copy / cut / paste cells (also from Excel / TSV) · Delete clears a range · fill down / right (Ctrl+D /
 Ctrl+R) · sort by column · column width (drag) · number-format gallery (number, currency, %, date) · cell bold / colour / alignment · clicking a cell while

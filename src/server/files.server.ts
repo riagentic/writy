@@ -1,4 +1,5 @@
 // File system edge: read/write, drafts, legacy-format conversion. Server only.
+import { pathToFileURL } from "node:url";
 import { type RawRouteHandler, serverFns } from "aio";
 
 const LEGACY = new Set(["doc", "rtf", "wps", "wpd", "odt", "docx", "pages", "sxw", "fodt"]);
@@ -33,11 +34,14 @@ function b64(u8: Uint8Array): string {
 
 /** Replace `path` atomically: never a half-written document. */
 async function writeAtomic(path: string, body: ReadableStream<Uint8Array> | string): Promise<void> {
-  const tmp = `${path}.${crypto.randomUUID().slice(0, 8)}.jw-tmp`; // own name: two writes never share one
+  const real = await Deno.realPath(path).catch(() => path); // a symlink stays one: write the file it points to
+  const mode = (await Deno.stat(real).catch(() => null))?.mode;
+  const tmp = `${real}.${crypto.randomUUID().slice(0, 8)}.jw-tmp`; // own name: two writes never share one
   try {
     if (typeof body === "string") await Deno.writeTextFile(tmp, body);
     else await Deno.writeFile(tmp, body);
-    await Deno.rename(tmp, path);
+    if (mode != null) await Deno.chmod(tmp, mode & 0o777).catch(() => {});
+    await Deno.rename(tmp, real);
   } catch (e) {
     await Deno.remove(tmp).catch(() => {});
     throw e;
@@ -52,10 +56,21 @@ const safeId = (id: string) => {
 };
 export type Draft = { id: string; path: string; name: string; time: number };
 
-/** Run soffice headless; maps "not installed" to a readable error. Returns what it printed. */
-async function soffice(args: string[]): Promise<string> {
+/** A conversion that hangs must not block the ones after it. */
+const OFFICE_MS = 5 * 60_000;
+let office: Promise<unknown> = Promise.resolve();
+/** Run soffice headless, one at a time, in Writy's own profile: with the user's profile an open LibreOffice window takes the
+ *  job over and prints nothing. Maps "not installed" to a readable error. Returns what it printed. */
+function soffice(args: string[]): Promise<string> {
+  const run = office.then(() => sofficeNow([`-env:UserInstallation=${pathToFileURL(`${dataDir()}/soffice`)}`, "--headless", ...args]));
+  office = run.catch(() => {});
+  return run;
+}
+
+async function sofficeNow(args: string[]): Promise<string> {
   try {
-    const p = await new Deno.Command("soffice", { args: ["--headless", ...args], stdout: "piped", stderr: "piped" }).output();
+    const p = await new Deno.Command("soffice", { args, stdout: "piped", stderr: "piped", signal: AbortSignal.timeout(OFFICE_MS) }).output();
+    if (p.signal) throw new Error("LibreOffice did not finish in time");
     if (!p.success) throw new Error(new TextDecoder().decode(p.stderr) || "LibreOffice conversion failed");
     return new TextDecoder().decode(p.stdout);
   } catch (e) {
@@ -110,7 +125,13 @@ async function convertTo(html: string, path: string, fmt: string): Promise<{ pat
   }
 }
 
-const draftMeta = (d: Draft) => Deno.writeTextFile(`${draftDir()}/${safeId(d.id)}.json`, JSON.stringify(d));
+/** A half-written draft a crash left behind (a write in progress is younger than a day). */
+async function dropStale(path: string): Promise<void> {
+  const t = (await Deno.stat(path).catch(() => null))?.mtime?.getTime() ?? Date.now();
+  if (Date.now() - t > 864e5) await Deno.remove(path).catch(() => {});
+}
+
+const draftMeta = (d: Draft) => writeAtomic(`${draftDir()}/${safeId(d.id)}.json`, JSON.stringify(d));
 
 /** Small calls over the WebSocket. Document bytes go through `routes` below. */
 export const files = serverFns("files", {
@@ -127,7 +148,11 @@ export const files = serverFns("files", {
     const out: Draft[] = [];
     try {
       for await (const e of Deno.readDir(draftDir())) {
-        if (e.name.endsWith(".json")) out.push(JSON.parse(await Deno.readTextFile(`${draftDir()}/${e.name}`)));
+        if (e.name.endsWith(".jw-tmp")) await dropStale(`${draftDir()}/${e.name}`);
+        if (!e.name.endsWith(".json")) continue;
+        try {
+          out.push(JSON.parse(await Deno.readTextFile(`${draftDir()}/${e.name}`)));
+        } catch { /* a damaged or just dropped draft must not hide the others */ }
       }
     } catch (e) {
       if (!(e instanceof Deno.errors.NotFound)) throw e;
@@ -148,8 +173,11 @@ export const files = serverFns("files", {
       // CSV filter: comma, ", UTF-8, from line 1, …, formulas instead of values (10th), every sheet (-1)
       const log = await soffice(["--convert-to", "csv:Text - txt - csv (StarCalc):44,34,76,1,,0,false,true,false,true,false,-1", "--outdir", out, path]);
       const order = [...log.matchAll(/Writing sheet (.+?) -> (.+\.csv)\s*$/gm)].map((m) => ({ name: m[1], file: m[2].trim() }));
-      if (!order.length) { // one sheet: LibreOffice writes <stem>.csv and says nothing
-        for await (const e of Deno.readDir(out)) if (e.name.endsWith(".csv")) order.push({ name: "Sheet1", file: `${out}/${e.name}` });
+      if (!order.length) { // one sheet: LibreOffice writes <stem>.csv (or <stem>-<sheet>.csv) and says nothing
+        const stem = base(path).replace(/\.[^.]+$/, "");
+        for await (const e of Deno.readDir(out)) {
+          if (e.name.endsWith(".csv")) order.push({ name: e.name.slice(stem.length + 1, -4) || "Sheet1", file: `${out}/${e.name}` });
+        }
       }
       return await Promise.all(order.map(async (o) => ({ name: o.name, csv: await Deno.readTextFile(o.file) })));
     } finally {

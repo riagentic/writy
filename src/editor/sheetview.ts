@@ -1,22 +1,27 @@
 // Spreadsheet node view: an Excel-style grid. Ranges (Shift+arrows / drag / header click), clipboard (also from Excel), fill
 // down/right, sort, column widths, number formats, click-a-cell-into-a-formula, undo, and formulas that follow inserted or
 // deleted rows/columns and sheet renames everywhere in the document.
+import { sheetsEval } from "../core/index.ts";
 import { history } from "../vendor/pm.js";
 import type { model as M, view as V } from "../vendor/pm.js";
 import { state } from "../vendor/pm.js";
-import { calcResult, subscribe } from "./store.ts";
+import { calcResult, sheetsOf, subscribe } from "./store.ts";
 import { colIndex, colLetters as colName, cycleRef, type Edit, moveRefs, renameRefs, shiftRange, shiftRefs } from "./refs.ts";
 import { applyStyle, moveRows, parseStyles, type Patch, stepDecimals, type Style, styleAt, styleCss } from "./cellstyle.ts";
 import { formulaHint } from "./fnhints.ts";
 import { fillSeries } from "./series.ts";
 import type { SheetHits } from "./find.ts";
-import { localNumber, parseTable } from "../ui/text.ts";
+import { localNumber, parsePaste, parseTable } from "../ui/text.ts";
 export { parseTable };
 import { type MenuItem, ownMenu } from "../ui/menu.ts";
 import { ask, toast } from "../ui/dialog.ts";
 
 type Pos = { r: number; c: number };
+type Field = HTMLInputElement | HTMLTextAreaElement;
 type Rect = { r0: number; c0: number; r1: number; c1: number };
+
+/** Written on a cell that takes no part in its column's number format. */
+const GENERAL = "General";
 
 /** Number formats people actually use; codes are Excel's. */
 const FORMATS: [label: string, code: string][] = [
@@ -71,7 +76,11 @@ export class SheetView implements V.NodeView {
   private inkPick!: HTMLSelectElement;
   private anchor: Pos = { r: 0, c: 0 };
   private focus: Pos = { r: 0, c: 0 };
-  private editing: HTMLInputElement | null = null;
+  private editing: Field | null = null;
+  /** Save the cell being edited: before anything that selects, moves or removes cells. */
+  private endEdit = () => {};
+  /** The cell being typed in the formula bar (null: nothing typed). */
+  private barAt: Pos | null = null;
   private dragging: "cells" | "point" | "fill" | null = null;
   /** While dragging the fill handle: how far the fill reaches (rows down or columns right). */
   private fillTo: { axis: "row" | "col"; n: number } | null = null;
@@ -101,7 +110,7 @@ export class SheetView implements V.NodeView {
       b.title = title;
       b.setAttribute("aria-label", title);
       b.onmousedown = keep;
-      b.onclick = f;
+      b.onclick = () => (this.endEdit(), this.saveBar(), f());
       return b;
     };
     this.fmtPick = el("select", "jw-mini") as HTMLSelectElement;
@@ -164,14 +173,14 @@ export class SheetView implements V.NodeView {
     this.bar.setAttribute("aria-label", "Formula bar");
     this.bar.placeholder = "Value or =formula";
     this.bar.spellcheck = false;
-    this.bar.oninput = () => this.showHint(this.bar);
-    this.bar.onblur = () => (this.hint.hidden = true);
+    this.bar.oninput = () => ((this.barAt ??= this.focus), this.showHint(this.bar));
+    this.bar.onblur = () => ((this.hint.hidden = true), this.saveBar());
     this.bar.onkeydown = (e) => {
       e.stopPropagation();
       if (e.key === "Tab" && this.complete(this.bar)) e.preventDefault();
       else if (e.key === "F4") (e.preventDefault(), refCycle(this.bar));
-      else if (e.key === "Enter") (e.preventDefault(), this.commit(this.focus, this.bar.value), this.move(e.shiftKey ? -1 : 1, 0, false));
-      else if (e.key === "Escape") (e.preventDefault(), this.render(), this.grid.focus());
+      else if (e.key === "Enter") (e.preventDefault(), this.saveBar(), this.move(e.shiftKey ? -1 : 1, 0, false));
+      else if (e.key === "Escape") (e.preventDefault(), (this.barAt = null), this.grid.focus(), this.render());
     };
     this.stats = el("span", "jw-sheet-stats");
     this.stats.setAttribute("aria-live", "polite");
@@ -190,7 +199,7 @@ export class SheetView implements V.NodeView {
     this.grid.onmouseover = (e) => this.over(e);
     this.grid.ondblclick = (e) => {
       const p = cellOf(e.target);
-      if (p) this.edit(p, null);
+      if (p && !this.editing) this.edit(p, null);
     };
     this.grid.oncopy = (e) => this.copy(e, false);
     this.grid.oncut = (e) => this.copy(e, true);
@@ -224,6 +233,17 @@ export class SheetView implements V.NodeView {
     const pos = this.getPos();
     if (pos !== undefined) this.view.dispatch(this.view.state.tr.setNodeMarkup(pos, null, { ...this.node.attrs, ...attrs }));
   }
+  /** The values without number formats ("1,500.00 €" and "20.10.2026" are text; 1500 and the date sort and add up). */
+  private plain(): string[][] {
+    const all = sheetsOf(this.view.state.doc), id = this.node.attrs.id as string;
+    const old = this.plainOf?.all;
+    if (old?.length !== all.length || all.some((s, i) => s.rows !== old[i].rows || s.id !== old[i].id)) {
+      const fmt = Array.from({ length: this.size().w }, (_, c) => `${colName(c)}:${GENERAL}`).join(";");
+      this.plainOf = { all, values: sheetsEval(all.map((s) => (s.id === id ? { ...s, head: 0, fmt } : s))).values[id] ?? [] };
+    }
+    return this.plainOf!.values;
+  }
+  private plainOf: { all: ReturnType<typeof sheetsOf>; values: string[][] } | null = null; // of the sheets it was worked out from
   private setRows(rows: string[][]) {
     const w = Math.max(1, ...rows.map((r) => r.length));
     this.set({ rows: rows.map((r) => [...r, ...Array(w - r.length).fill("")]) });
@@ -239,6 +259,12 @@ export class SheetView implements V.NodeView {
     rows[p.r][p.c] = v;
     this.setRows(rows);
   }
+  /** Save what was typed in the formula bar: before the cell cursor moves or the sheet changes. */
+  private saveBar(): void {
+    const p = this.barAt;
+    this.barAt = null;
+    if (p) this.commit(p, this.bar.value);
+  }
 
   // ── selection ──
   private rect(): Rect {
@@ -250,12 +276,13 @@ export class SheetView implements V.NodeView {
     };
   }
   private select(p: Pos, extend = false) {
+    this.saveBar();
     const { h, w } = this.size();
     const q = { r: Math.max(0, Math.min(h - 1, p.r)), c: Math.max(0, Math.min(w - 1, p.c)) };
     this.focus = q;
     if (!extend) this.anchor = q;
+    this.grid.focus({ preventScroll: true }); // first: the formula bar follows the cursor only while it has no focus
     this.paint();
-    this.grid.focus({ preventScroll: true });
     this.grid.querySelector(".sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   /** Move the cursor; Enter / Tab past the edge grow the sheet by one row / column (like an Excel table). */
@@ -329,11 +356,14 @@ export class SheetView implements V.NodeView {
     const td = this.td(p);
     if (!td) return;
     const raw = (this.node.attrs.rows as string[][])[p.r]?.[p.c] ?? "";
-    const inp = el("input", "jw-cell-edit") as HTMLInputElement;
+    // an <input> would drop the line breaks
+    const inp = el(initial === null && raw.includes("\n") ? "textarea" : "input", "jw-cell-edit") as Field;
     inp.value = initial ?? raw;
+    const start = initial === null ? inp.value : null;
     inp.spellcheck = false;
     inp.setAttribute("aria-label", `Edit ${colName(p.c)}${p.r + 1}`);
     td.textContent = "";
+    delete td.dataset.k; // redraw the cell afterwards even when its value stays
     td.append(inp);
     this.editing = inp;
     this.point = null;
@@ -347,15 +377,16 @@ export class SheetView implements V.NodeView {
       this.editing = null;
       this.hint.hidden = true;
       this.point = null;
-      if (save) this.commit(p, inp.value);
+      if (save && inp.value !== start) this.commit(p, inp.value);
       this.focus = this.anchor = p;
       if (dr || dc) this.move(dr, dc, false, grow);
       else (this.render(), this.grid.focus());
     };
+    this.endEdit = () => done(true);
     // Excel: typing over a cell ("enter" mode) lets arrows save and move; F2 / double-click ("edit" mode) moves in the text
     let enterMode = initial !== null;
     const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
-    inp.onkeydown = (e) => {
+    inp.onkeydown = (e: KeyboardEvent) => {
       e.stopPropagation();
       if (e.key === "F4") return (e.preventDefault(), refCycle(inp));
       if (e.key === "F2") return (e.preventDefault(), (enterMode = !enterMode));
@@ -369,16 +400,20 @@ export class SheetView implements V.NodeView {
         const q = { r: Math.max(0, Math.min(h - 1, from.r + dr)), c: Math.max(0, Math.min(w - 1, from.c + dc)) };
         return this.putRef(q, q);
       }
-      if (e.key === "Enter") (e.preventDefault(), done(true, e.shiftKey ? -1 : 1, 0));
+      if (e.key === "Enter" && e.altKey && inp.tagName === "TEXTAREA") {
+        e.preventDefault();
+        inp.setRangeText("\n", inp.selectionStart!, inp.selectionEnd!, "end");
+        inp.dispatchEvent(new Event("input"));
+      } else if (e.key === "Enter") (e.preventDefault(), done(true, e.shiftKey ? -1 : 1, 0));
       else if (e.key === "Tab" && !e.shiftKey && this.complete(inp)) e.preventDefault();
       else if (e.key === "Tab") (e.preventDefault(), done(true, 0, e.shiftKey ? -1 : 1));
       else if (e.key === "Escape") (e.preventDefault(), done(false));
     };
-    inp.onblur = () => !this.dragging && done(true);
+    inp.onblur = () => this.dragging !== "point" && done(true);
   }
 
   /** Function names that match, or the signature of the function the caret is in (current argument in bold). */
-  private showHint(inp: HTMLInputElement) {
+  private showHint(inp: Field) {
     const h = formulaHint(inp.value, inp.selectionStart ?? inp.value.length);
     this.hint.hidden = !h;
     if (!h) return;
@@ -394,7 +429,7 @@ export class SheetView implements V.NodeView {
     this.hint.replaceChildren(...parts, `) — ${h.desc}`);
   }
   /** Tab while a function name is typed: complete the first match and open its bracket. */
-  private complete(inp: HTMLInputElement): boolean {
+  private complete(inp: Field): boolean {
     const at = inp.selectionStart ?? inp.value.length;
     const h = formulaHint(inp.value, at);
     if (h?.kind !== "names") return false;
@@ -429,6 +464,8 @@ export class SheetView implements V.NodeView {
   // ── mouse ──
   private down(e: MouseEvent) {
     const t = e.target as HTMLElement;
+    if (t.closest(".jw-cell-edit")) return;
+    if (this.editing && !(cellOf(t) && this.pointing())) this.endEdit();
     if (t.classList.contains("jw-col-grip")) return this.resizeCol(e, +t.dataset.c!);
     if (t.classList.contains("jw-fill-handle")) {
       e.preventDefault();
@@ -440,7 +477,7 @@ export class SheetView implements V.NodeView {
       return;
     }
     const head = t.closest("th");
-    if (head && !this.editing) {
+    if (head) {
       e.preventDefault();
       const { h, w } = this.size();
       if (head.dataset.c) (this.anchor = { r: 0, c: +head.dataset.c }), this.select({ r: h - 1, c: +head.dataset.c }, true);
@@ -450,7 +487,6 @@ export class SheetView implements V.NodeView {
     }
     const p = cellOf(t);
     if (!p || e.button !== 0) return;
-    if (this.editing && t.closest(".jw-cell-edit")) return;
     if (this.editing && this.pointing()) {
       e.preventDefault();
       this.dragging = "point";
@@ -589,13 +625,16 @@ export class SheetView implements V.NodeView {
     if (!text) return;
     const R = this.rect();
     let block: string[][];
-    if (clip && clip.text === text) {
-      const { r, c } = clip.origin;
-      block = clip.rows.map((row) => row.map((v) => moveRefs(v, R.r0 - r, R.c0 - c)));
-    } else block = parseTable(text);
+    const own = clip && clip.text.replace(/\n$/, "") === text ? clip : null;
+    if (own) {
+      const { r, c } = own.origin;
+      block = own.rows.map((row) => row.map((v) => moveRefs(v, R.r0 - r, R.c0 - c)));
+    } else block = parsePaste(text);
     const rows = this.rows();
     // one value into a selected range fills it; otherwise the block lands at the top-left cell and the sheet grows
-    if (block.length === 1 && block[0].length === 1 && (R.r1 > R.r0 || R.c1 > R.c0)) return this.fill(() => block[0][0]);
+    if (block.length === 1 && block[0].length === 1 && (R.r1 > R.r0 || R.c1 > R.c0)) {
+      return this.fill((r, c) => (own ? moveRefs(own.rows[0][0], r - own.origin.r, c - own.origin.c) : localNumber(block[0][0])));
+    }
     block.forEach((row, i) =>
       row.forEach((v, j) => {
         const r = R.r0 + i, c = R.c0 + j;
@@ -725,11 +764,14 @@ export class SheetView implements V.NodeView {
     const from = this.node.attrs.id as string;
     const to = input.value.trim().replace(/[^\p{L}\p{N}_ ]/gu, "").replace(/\s+/g, "_");
     const taken = new Set<string>();
-    this.view.state.doc.descendants((n) => void (n.type.name === "sheet" && n.attrs.id !== from && taken.add(n.attrs.id)));
+    this.view.state.doc.descendants((n) => void (n.type.name === "sheet" && n.attrs.id !== from && taken.add(n.attrs.id.toLowerCase())));
     if (!to || to === from) return void (input.value = from);
-    if (taken.has(to) || /^[A-Za-z]{1,3}\d+$/.test(to)) {
+    if (taken.has(to.toLowerCase()) || /^[A-Za-z]{1,3}\d+$/.test(to)) {
       input.value = from;
-      return toast(taken.has(to) ? `There is already a sheet called “${to}”.` : `“${to}” looks like a cell address — pick another name.`, "error");
+      return toast(
+        taken.has(to.toLowerCase()) ? `There is already a sheet called “${to}”.` : `“${to}” looks like a cell address — pick another name.`,
+        "error",
+      );
     }
     const tr = this.view.state.tr;
     const pos = this.getPos();
@@ -754,7 +796,7 @@ export class SheetView implements V.NodeView {
     const rows = this.rows();
     const head = this.node.attrs.head as number;
     const R = this.rect();
-    const shown = calcResult().values[this.node.attrs.id] ?? [];
+    const shown = this.plain();
     let r0 = head, r1 = rows.length - 1;
     if (R.r1 > R.r0) (r0 = Math.max(head, R.r0)), (r1 = R.r1);
     else while (r1 > r0 && rows[r1].some((v) => /^=.*[A-Za-z]+\d+:[A-Za-z]+\d+/.test(v))) r1--; // keep a totals row at the bottom
@@ -808,7 +850,7 @@ export class SheetView implements V.NodeView {
         f ? m.set(col, f) : m.delete(col);
       } else {
         for (let r = R.r0; r <= R.r1; r++) {
-          const f = at({ r, c });
+          const f = at({ r, c }) || (r >= this.node.attrs.head && m.has(col) ? GENERAL : ""); // General in a formatted column is written out
           f ? m.set(`${col}${r + 1}`, f) : m.delete(`${col}${r + 1}`);
         }
       }
@@ -844,7 +886,8 @@ export class SheetView implements V.NodeView {
   }
   private formatAt(p: Pos): string {
     const m = this.fmts();
-    return m.get(`${colName(p.c)}${p.r + 1}`) ?? m.get(colName(p.c)) ?? "";
+    const f = m.get(`${colName(p.c)}${p.r + 1}`) ?? m.get(colName(p.c)) ?? "";
+    return f === GENERAL ? "" : f;
   }
 
   // ── drawing ──
@@ -935,7 +978,6 @@ export class SheetView implements V.NodeView {
     const rows = this.node.attrs.rows as string[][];
     const head = this.node.attrs.head as number;
     const id = this.node.attrs.id as string;
-    const vals = calcResult().values[id] ?? [];
     const nums = calcResult().numeric[id] ?? [];
     const R = this.rect();
     const t = this.grid;
@@ -962,7 +1004,9 @@ export class SheetView implements V.NodeView {
     const a = `${colName(R.c0)}${R.r0 + 1}`, b = `${colName(R.c1)}${R.r1 + 1}`;
     this.ref.textContent = a === b ? `${id}!${a}` : `${id}!${a}:${b}`;
     if (a !== b) lastRange = this.ref.textContent;
-    if (document.activeElement !== this.bar) this.bar.value = rows[this.focus.r]?.[this.focus.c] ?? "";
+    const raw = rows[this.focus.r]?.[this.focus.c] ?? "";
+    if (document.activeElement !== this.bar) this.bar.value = raw;
+    this.bar.readOnly = raw.includes("\n"); // one line cannot hold it: edit in the cell (F2)
     // number format menu shows the focus cell's format
     const cur = this.formatAt(this.focus);
     const opts = [
@@ -992,6 +1036,7 @@ export class SheetView implements V.NodeView {
     // quick totals for a numeric selection, like Excel's status bar
     const picked: number[] = [];
     if (R.r1 > R.r0 || R.c1 > R.c0) {
+      const vals = this.plain();
       for (let r = R.r0; r <= R.r1; r++) for (let c = R.c0; c <= R.c1; c++) if (nums[r]?.[c] && isNum(vals[r]?.[c] ?? "")) picked.push(num(vals[r][c]));
     }
     const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 4 });
@@ -1065,7 +1110,7 @@ function setPick(s: HTMLSelectElement, v: string, label: string) {
 }
 
 /** F4 in a formula: cycle `$` on the reference at the caret. */
-function refCycle(inp: HTMLInputElement) {
+function refCycle(inp: Field) {
   const r = cycleRef(inp.value, inp.selectionStart ?? inp.value.length);
   if (!r) return;
   inp.value = r.text;

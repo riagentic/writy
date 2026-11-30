@@ -1,6 +1,7 @@
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import { djotParse, djotWrite, ready } from "../src/core/index.ts";
 import { fromPM, toPM } from "../src/editor/convert.ts";
+import type { X } from "../src/doc/xast.ts";
 
 await ready();
 const canon = (s: string) => djotWrite(djotParse(s));
@@ -32,6 +33,17 @@ const CASES: Record<string, string> = {
   slide: "::: slide\n# One\n:::",
   toc: "::: toc\n:::",
   hard: "a\\\nb",
+  leafMarks: '[$`x`](https://x.y) *$`x`* *:smile:* *`<b>`{=html}* *[4]{calc="s!A1"}*',
+  trackedLeaves: "a{-[^1]-}{by=A} {-$`x`-}{by=A}\n\n[^1]: note",
+  codeMarks: 'a *`b`* {-`c`-}{by=A} [`d`]{comment="hi"} [`e`](https://x.y)',
+  anchors: "a []{#here} b [](https://x.y) *[]{#in}*",
+  tocAttrs: "{#t .x depth=2}\n::: toc\n:::",
+  pageBreakAttrs: "{#y .page-break .x}\n* * *",
+  caption: "| a |\n|---|\n| b |\n\n^ *Bold* $`x` cap",
+  richCaption: "{head=1}\n::: table\n- - []{bg=red} a\n\n*Bold* cap\n:::",
+  cellAttrs: "::: table\n- - []{.foo bg=red} x\n  - []{#here} b\n:::",
+  widths: '{widths="100px,50px,60px"}\n::: table\n- - []{colspan=2} m\n  - c\n- - a\n  - b\n  - c\n:::',
+  widthsRowspan: '{widths="100px,50px"}\n::: table\n- - []{rowspan=2} a\n  - b\n- - c\n:::',
 };
 
 for (const [name, src] of Object.entries(CASES)) {
@@ -39,3 +51,13 @@ for (const [name, src] of Object.entries(CASES)) {
     assertEquals(viaEditor(src), canon(src));
   });
 }
+
+Deno.test("convert: unnamed sheets get free names; a line break in a table cell survives", () => {
+  const raw = (id?: string): X => ({ t: "raw", format: "sheet", a: id ? { id } : {}, s: "| a |\n" });
+  const ids: string[] = [];
+  toPM({ t: "doc", c: [raw(), raw("Sheet2"), raw()] }).forEach((n) => ids.push(n.attrs.id));
+  assertEquals(ids, ["Sheet1", "Sheet2", "Sheet3"]);
+  const cell = { t: "cell", c: [{ t: "str", s: "a" }, { t: "hard" }, { t: "str", s: "b" }] };
+  const x = fromPM(toPM({ t: "doc", c: [{ t: "table", c: [{ t: "row", c: [cell] }] }] } as X));
+  assert(JSON.stringify(x).includes('"hard"') && x.c![0].class === "table", "rich table");
+});

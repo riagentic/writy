@@ -15,3 +15,11 @@ Deno.test("fill series: numbers, lists, numbered text, formulas, plain text", ()
   assertEquals(fillSeries(["=A1", "=A$1"], 2, 0, 1), ["=C1", "=C$1"], "a block of two repeats, refs move by the block");
   assertEquals(fillSeries(["yes", "no"], 3, 1, 0), ["yes", "no", "yes"]);
 });
+
+Deno.test("fill series: dates stay dates", () => {
+  assertEquals(fillSeries(["2026-01-30"], 3, 1, 0), ["2026-01-31", "2026-02-01", "2026-02-02"]);
+  assertEquals(fillSeries(["2026-01-01", "2026-01-08"], 2, 1, 0), ["2026-01-15", "2026-01-22"]);
+  assertEquals(fillSeries(["31.01.2026"], 2, 1, 0), ["31.01.2026", "31.01.2026"]);
+  assertEquals(fillSeries(["10:59"], 1, 1, 0), ["10:59"]);
+  assertEquals(fillSeries(["INV-2026-1"], 1, 1, 0), ["INV-2026-2"]);
+});

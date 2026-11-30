@@ -3,7 +3,8 @@ import type { model as M } from "../vendor/pm.js";
 
 export type Stats = { words: number; chars: number; charsNoSpaces: number; paragraphs: number };
 
-const WORD = /[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu;
+// marks belong to their letter; apostrophes, hyphens and joiners inside a word, and . , inside a number, do not end it
+const WORD = /[\p{L}\p{M}\p{N}]+(?:(?:['’\-\u2011\u00ad\u200c\u200d]|(?<=\p{N})[.,](?=\p{N}))[\p{L}\p{M}\p{N}]+)*/gu;
 
 export function textStats(doc: M.Node, from = 0, to = doc.content.size): Stats {
   const text = doc.textBetween(from, to, "\n", " ");

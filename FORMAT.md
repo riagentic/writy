@@ -15,6 +15,7 @@ One file, `name.html`, that is at the same time:
 <html lang="en">
   <head>
     <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'sha256-…' …; object-src 'none'; base-uri 'none'">
     <meta name="generator" content="Writy …">
     <meta name="jw-hash" content="9c1f03aa">
     <!-- FNV-1a 32 of the stored source -->
@@ -123,11 +124,13 @@ In `header`/`footer`, the parts `left | center | right` are split by `|`. A sing
 ````
 
 - Each row is one line of pipe cells. A cell that starts with `=` is a formula (Excel syntax, evaluated by IronCalc). The first row is the header.
+- A line break inside a cell is stored as U+2028.
 - `#id` names the sheet. Formulas can reference other sheets: `=Sales!B2`.
-- `fmt="TARGET:FORMAT;…"` sets number formats. TARGET is a column (`C`, meaning all body rows) or a single cell (`B2`). FORMAT is an Excel format code.
+- `fmt="TARGET:FORMAT;…"` sets number formats. TARGET is a column (`C`, meaning all body rows) or a single cell (`B2`). FORMAT is an Excel format code;
+  `General` on a cell means no format, whatever its column has.
 - `cells="TARGET:TOKENS;…"` styles cells, with the same TARGETs. TOKENS (space-separated): `b` / `b=0` bold on / off, `i` / `i=0` italic, `al=l|c|r` alignment,
-  `fg=#hex` text colour, `bg=#hex` fill, `wr` wrap text, `bd` borders. A cell rule beats its column; later rules win. Only hex colours are accepted. Example:
-  `cells="A5:b;D:al=r bg=#fff3a3"`.
+  `fg=#hex` text colour, `bg=#hex` fill, `wr` wrap text, `bd` borders; `al=none`, `fg=none`, `bg=none`, `wr=0`, `bd=0` on a cell switch off what its column has.
+  A cell rule beats its column; later rules win. Only hex colours are accepted. Example: `cells="A5:b;D:al=r bg=#fff3a3"`.
 - `widths="A:120;C:80"` sets column widths in pixels.
 - Saved values are rendered into the HTML table, so the page needs no script.
 
@@ -214,4 +217,10 @@ Reading the source and writing it again gives the identical text, and the test s
 
 - Old files keep opening. New features only ever add attribute keys or `=format`/`::: class` blocks.
 - A reader that doesn't know an extension must keep it unchanged when it re-saves the file.
-- Opening a file needs no network access, and nothing in a file is ever executed. The only script is the optional stale check.
+- Opening a file needs no network access, and nothing in a file is ever executed. The only scripts are Writy's own (stale check, pager); a
+  Content-Security-Policy in the file names their hashes, so a browser runs no other.
+- A link to an address that runs code (`javascript:`, `data:` …) shows as plain text. Pictures and media come from `http`, `https`, `file`, relative or `data:`
+  addresses.
+- Raw `=html` is kept byte for byte in the source. The view shows it without scripts, frames, plug-ins, forms, `meta`/`link`/`base`, closed comments, `on…`
+  handlers and script URLs; markup, SVG and `<style>` stay.
+- Containers nested deeper than 48 nodes are flattened into their parent; their text stays.

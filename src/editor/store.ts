@@ -16,19 +16,17 @@ export function setAtts(list: Att[]): void {
 export const allAtts = (): Att[] => [...atts.values()];
 export const getAtt = (name: string): Att | undefined => atts.get(name);
 
-/** Add an attachment under a unique name; returns the `#att:` reference. */
-export function addAtt(name: string, mime: string, b64: string): string {
+/** Add an attachment under a unique name (to the open document, or to `into`); returns the `#att:` reference. */
+export function addAtt(name: string, mime: string, b64: string, into: Map<string, Att> = atts): string {
   const safe = name.replace(/[^\w.\-]+/g, "_") || "file";
   let n = safe;
-  for (let i = 2; atts.has(n) && atts.get(n)!.b64 !== b64; i++) n = safe.replace(/(\.[^.]*)?$/, `-${i}$1`);
-  atts.set(n, { name: n, mime, b64 });
+  for (let i = 2; into.has(n) && into.get(n)!.b64 !== b64; i++) n = safe.replace(/(\.[^.]*)?$/, `-${i}$1`);
+  into.set(n, { name: n, mime, b64 });
   return `#att:${n}`;
 }
 
-/** Only keep attachments the document references (plus non-media extras like an original file). */
-export function pruneAtts(used: Set<string>): void {
-  for (const [n, a] of atts) if (!used.has(n) && /^(image|video|audio)\//.test(a.mime)) atts.delete(n);
-}
+/** The attachments a file needs: those it references, plus non-media extras. Unused ones stay in memory, for undo and paste. */
+export const usedOf = (used: Set<string>): Att[] => allAtts().filter((a) => used.has(a.name) || !/^(image|video|audio)\//.test(a.mime));
 
 function b64ToBlob(b64: string, mime: string): Blob {
   const bin = atob(b64);

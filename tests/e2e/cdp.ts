@@ -18,7 +18,6 @@ export type Page = {
 };
 
 export async function launch(url: string, opts: { width?: number; height?: number } = {}): Promise<Page> {
-  const port = 9300 + Math.floor(Math.random() * 500);
   const dir = await Deno.makeTempDir({ prefix: "jw-cdp-" });
   const proc = new Deno.Command("chromium", {
     args: [
@@ -26,7 +25,7 @@ export async function launch(url: string, opts: { width?: number; height?: numbe
       "--no-sandbox",
       "--disable-gpu",
       "--hide-scrollbars",
-      `--remote-debugging-port=${port}`,
+      "--remote-debugging-port=0", // a free one, written to DevToolsActivePort (a shared port would drive another test's page)
       `--user-data-dir=${dir}`,
       `--window-size=${opts.width ?? 1400},${opts.height ?? 900}`,
       "about:blank",
@@ -37,6 +36,7 @@ export async function launch(url: string, opts: { width?: number; height?: numbe
   let ws = "";
   for (let i = 0; i < 100 && !ws; i++) {
     try {
+      const port = (await Deno.readTextFile(`${dir}/DevToolsActivePort`)).split("\n")[0];
       const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       ws = list.find((t: { type: string }) => t.type === "page")?.webSocketDebuggerUrl ?? "";
     } catch { /* not up yet */ }
@@ -71,7 +71,7 @@ export async function launch(url: string, opts: { width?: number; height?: numbe
     return r.result.value;
   };
   // the app: wait until the editor is up; a saved file: until it has loaded
-  const ready = url.startsWith("file:") ? 'document.readyState === "complete"' : "!!(window.jw && window.jw.view())";
+  const ready = /^(file|about):/.test(url) ? 'document.readyState === "complete"' : "!!(window.jw && window.jw.view())";
   for (let i = 0; i < 150; i++) {
     if (await evaluate<boolean>(ready).catch(() => false)) break;
     await new Promise((r) => setTimeout(r, 100));
@@ -84,7 +84,7 @@ export async function launch(url: string, opts: { width?: number; height?: numbe
           JSON.stringify(sel)
         });if(!e)return null;e.scrollIntoView({block:'center',inline:'center'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
       );
-      if (!box) throw new Error(`no element ${sel}`);
+      if (!box) throw new Error(`no element ${sel} on ${await evaluate('location.href + " " + document.body?.innerText.slice(0, 120)')}`);
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: 1 });
     },
     async mouse(x, y, clickCount = 1) {
@@ -161,7 +161,11 @@ export async function launch(url: string, opts: { width?: number; height?: numbe
       sock.close();
       proc.kill();
       await proc.status;
-      await Deno.remove(dir, { recursive: true }).catch(() => {});
+      // chromium's helper processes still write for a moment
+      for (let i = 0; i < 30; i++) {
+        if (await Deno.remove(dir, { recursive: true }).then(() => true, (e) => e instanceof Deno.errors.NotFound)) return;
+        await new Promise((r) => setTimeout(r, 100));
+      }
     },
   };
 }

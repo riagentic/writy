@@ -35,3 +35,13 @@ Deno.test("more / fewer decimals", () => {
   assertEquals(stepDecimals("", -1, "12"), "0");
   assertEquals(stepDecimals("yyyy-mm-dd", 1), "yyyy-mm-dd", "dates stay");
 });
+
+Deno.test("cell styles: a cell switches off what its column has", () => {
+  const col = "B:al=r bg=#fff3a3 wr";
+  const s = applyStyle(col, ["B2"], { al: null, bg: null, wr: null, fg: null });
+  assertEquals(s, `${col};B2:al=none bg=none wr=0`, "only what the column sets");
+  assertEquals(styleAt(parseStyles(s), 1, 1, 1), {});
+  assertEquals(styleAt(parseStyles(s), 2, 1, 1), { al: "r", bg: "#fff3a3", wr: true });
+  assertEquals(applyStyle(s, ["B2"], { bg: "#eeeeee" }), `${col};B2:al=none bg=#eeeeee wr=0`);
+  assertEquals(applyStyle(s, ["B"], { al: null, bg: null, wr: null }), "", "clearing the column clears its cells");
+});

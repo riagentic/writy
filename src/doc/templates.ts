@@ -1,7 +1,11 @@
 // Starter documents for File ▸ New. Plain Djot — what you see is what gets saved.
 export type Template = { id: string; name: string; hint: string; src: string };
 
-const today = () => new Date().toISOString().slice(0, 10);
+/** The local date, YYYY-MM-DD. */
+const today = () => {
+  const d = new Date(), two = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+};
 
 export const templates = (): Template[] => [
   { id: "blank", name: "Blank document", hint: "Start from scratch", src: "" },

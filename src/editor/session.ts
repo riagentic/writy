@@ -14,7 +14,8 @@ import { clearFormat, list } from "./commands.ts";
 import { formattingMarks, marksPlugin } from "./marks.ts";
 import { slideFitPlugin } from "./slidefit.ts";
 import { nodeViews, shapeKeys } from "./views.ts";
-import { addAtt, allAtts, getAtt, pruneAtts, recompute, setAtts } from "./store.ts";
+import { defuse } from "../doc/safe.ts";
+import { addAtt, allAtts, getAtt, recompute, setAtts, usedOf } from "./store.ts";
 import { trackPlugin } from "./track.ts";
 import { pagesPlugin } from "./paginate.ts";
 import { highlightPlugin } from "./highlight.ts";
@@ -103,6 +104,10 @@ let drafts: Promise<unknown> = Promise.resolve();
 const queueDraft = (f: () => Promise<unknown>) => void (drafts = drafts.then(f).catch(() => {}));
 /** Bumped on every edit: a save only marks the document clean when nothing changed while it was writing. */
 let rev = 0;
+/** Bumped when another document is loaded: work started for the old one must not touch the new one. */
+let gen = 0;
+/** The newest open request; an older one that finishes later is dropped. */
+let openJob = 0;
 /** Drafts untouched this long belong to a closed/crashed window. */
 const ORPHAN_MS = 3 * 60_000;
 
@@ -133,13 +138,21 @@ async function recover() {
     ]);
     if (r === "discard") await api.draftDrop(d.id);
     if (r !== "restore") continue;
-    if (!(await confirmDiscard())) return;
-    const o = core.fileRead(await io.draftRead(d.id));
-    load(core.djotParse(o.src), o.atts, d.path, d.name);
+    try {
+      const o = core.fileRead(await io.draftRead(d.id));
+      if (!o.native) throw new Error("the recovery file is damaged.");
+      const x = core.djotParse(o.src);
+      if (!(await confirmDiscard())) return;
+      load(x, o.atts, d.path, d.name);
+    } catch (e) {
+      toast(`Could not restore "${d.name}": ${friendly(e)}`, "error");
+      continue;
+    }
     doc.dirty.set(true);
-    saveDraft();
-    await api.draftDrop(d.id);
     toast(`Restored "${d.name}" — save to keep it.`);
+    saveDraft();
+    await drafts;
+    if (drafted) await api.draftDrop(d.id); // the old draft goes only when the new one is on disk
     return;
   }
 }
@@ -278,30 +291,35 @@ function afterLoad() {
   if (sourceOpen) syncSource();
 }
 
-export function load(x: X, atts: Att[], path: string, name: string): void {
+export function load(x: X, atts: Att[], path: string, name: string, stale = false): void {
+  const next = makeState(toPM(x)); // first: a document that cannot be shown leaves the open one as it is
+  gen++;
+  openJob++;
   setAtts(atts);
-  view?.updateState(makeState(toPM(x)));
+  view?.updateState(next);
   doc.path.set(path);
   doc.name.set(name);
+  doc.stale.set(stale);
   afterLoad();
+  sourcePane?.reset();
 }
 
 /** New document, blank or from template source (Djot). */
 export async function newDoc(src = ""): Promise<void> {
   if (!(await confirmDiscard())) return;
   load(src ? core.djotParse(src) : BLANK, [], "", "Untitled");
-  doc.stale.set(false);
   view?.focus();
 }
 
 async function confirmDiscard(): Promise<boolean> {
+  sourcePane?.flush();
   if (!doc.dirty.peek()) return true;
   const r = await choose("Writy", `Do you want to save the changes to "${doc.name.peek()}"?`, [
     { label: "Save", value: "save", primary: true },
     { label: "Don't Save", value: "discard" },
     { label: "Cancel", value: "cancel" },
   ]);
-  if (r === "save") return await save();
+  if (r === "save") return (await save()) && await confirmDiscard(); // asks again about edits made while it was writing
   return r === "discard";
 }
 
@@ -309,11 +327,12 @@ async function confirmDiscard(): Promise<boolean> {
  *  close button do nothing: veto, ask Save / Don't Save / Cancel ourselves, then close for real. A browser tab asks itself. */
 let leaving = false, asking = false;
 export function beforeLeave(e: BeforeUnloadEvent): void {
+  sourcePane?.flush();
   if (leaving || !doc.dirty.peek()) return;
   e.preventDefault();
   if (!("__aioWindow" in globalThis) || asking) return;
   asking = true;
-  confirmDiscard().then((ok) => {
+  confirmDiscard().catch(() => false).then((ok) => {
     asking = false;
     if (!ok) return;
     leaving = true;
@@ -324,8 +343,8 @@ export function beforeLeave(e: BeforeUnloadEvent): void {
 
 const dirOf = (p: string) => p.replace(/[\\/][^\\/]*$/, "");
 
-/** Embed local images referenced by an imported document. */
-async function embedLocal(x: X, dir: string): Promise<void> {
+/** Embed local images referenced by an imported document (into `atts`). */
+async function embedLocal(x: X, dir: string, atts: Map<string, Att>): Promise<void> {
   const imgs: X[] = [];
   walk(x, (n) => {
     if (n.t === "image" && n.src && !/^(#|[a-z]+:)/i.test(n.src)) imgs.push(n);
@@ -333,7 +352,7 @@ async function embedLocal(x: X, dir: string): Promise<void> {
   for (const n of imgs) {
     try {
       const m = await io.readMedia(decodeURIComponent(n.src!), dir);
-      n.src = addAtt(m.name, m.mime, m.b64);
+      n.src = addAtt(m.name, m.mime, m.b64, atts);
     } catch {
       /* keep the original link if the file is missing */
     }
@@ -342,8 +361,10 @@ async function embedLocal(x: X, dir: string): Promise<void> {
 
 export async function open(path?: string): Promise<void> {
   if (!(await confirmDiscard())) return;
-  const p = path ?? (await prefs.pick("open"));
+  const at = rev;
+  const p = path ?? (await pick("open"));
   if (!p) return;
+  const job = ++openJob;
   if (!(await api.exists(p))) {
     const r = await choose("File not found", `“${baseName(p)}” was moved, renamed or deleted.\n${p}`, [
       { label: "Remove from recent", value: "forget" },
@@ -364,8 +385,13 @@ export async function open(path?: string): Promise<void> {
       };
       let x: X;
       let atts: Att[] = [];
-      let savePath = p;
-      setAtts([]);
+      let savePath = p; // "" = imported: the original is never overwritten
+      let stale = false;
+      const embed = async (x: X) => {
+        const m = new Map(atts.map((a) => [a.name, a]));
+        await embedLocal(x, dirOf(p), m);
+        atts = [...m.values()];
+      };
       switch ((p.match(/\.([^./\\]+)$/)?.[1] ?? "").toLowerCase()) {
         case "html":
         case "htm": {
@@ -374,13 +400,13 @@ export async function open(path?: string): Promise<void> {
           if (o.native) {
             x = core.djotParse(o.src);
             atts = o.atts;
-            doc.stale.set(o.stale);
+            stale = o.stale;
             if (o.stale) toast("The source was edited outside Writy — showing the source version.");
           } else {
             const r = core.htmlImport(s);
             x = r.doc;
             atts = r.atts;
-            await embedLocal(x, dirOf(p));
+            await embed(x);
             savePath = "";
           }
           break;
@@ -388,22 +414,22 @@ export async function open(path?: string): Promise<void> {
         case "dj":
         case "djot":
           x = core.djotParse(await text());
-          await embedLocal(x, dirOf(p));
-          savePath = p.replace(/\.(dj|djot)$/, ".html");
+          await embed(x);
+          savePath = "";
           break;
         case "md":
         case "markdown":
           x = core.mdImport(await text());
-          await embedLocal(x, dirOf(p));
-          savePath = p.replace(/\.(md|markdown)$/, ".html");
+          await embed(x);
+          savePath = "";
           break;
         case "csv":
         case "tsv": {
           const rows = parseTable((await text()).replace(/\r\n?/g, "\n").replace(/\n+$/, ""));
-          const w = Math.max(1, ...rows.map((r) => r.length));
+          const w = rows.reduce((m, r) => Math.max(m, r.length), 1);
           const id = sheetIdOf(baseName(p).replace(/\.[^.]+$/, ""));
           x = { t: "doc", c: [{ t: "raw", format: "sheet", a: { id }, s: core.gridFormat(rows.map((r) => [...r, ...Array(w - r.length).fill("")]), 1) }] };
-          savePath = p.replace(/\.(csv|tsv)$/i, ".html");
+          savePath = "";
           break;
         }
         case "xlsx":
@@ -417,7 +443,7 @@ export async function open(path?: string): Promise<void> {
           const ids = new Map<string, string>();
           for (const { name } of book) {
             let id = sheetIdOf(name);
-            while ([...ids.values()].includes(id)) id += "_";
+            while ([...ids.values()].some((x) => x.toLowerCase() === id.toLowerCase())) id += "_";
             ids.set(name, id);
           }
           // one heading + sheet per workbook sheet; formulas follow the new sheet names
@@ -425,29 +451,29 @@ export async function open(path?: string): Promise<void> {
             t: "doc",
             c: book.flatMap(({ name, csv }) => {
               const rows = parseTable(csv.replace(/\r\n?/g, "\n").replace(/\n+$/, "")).map((r) => r.map((v) => fromCalc(v, ids)));
-              const w = Math.max(1, ...rows.map((r) => r.length));
+              const w = rows.reduce((m, r) => Math.max(m, r.length), 1);
               const grid = core.gridFormat(rows.map((r) => [...r, ...Array(w - r.length).fill("")]), 1);
               const sheet: X = { t: "raw", format: "sheet", a: { id: ids.get(name)! }, s: grid };
               return book.length > 1 ? [{ t: "heading", level: 2, c: [str(name)] } as X, sheet] : [sheet];
             }),
           };
-          savePath = p.replace(/\.[^.]+$/, ".html");
+          savePath = "";
           break;
         }
         case "txt":
           x = { t: "doc", c: (await text()).split(/\r?\n\s*\r?\n/).map((b) => para([str(b.replace(/\r?\n/g, " "))])) };
-          savePath = p.replace(/\.txt$/, ".html");
+          savePath = "";
           break;
         case "docx": {
           const r = core.docxImport(await bytes());
           [x, atts] = [r.doc, r.atts];
-          savePath = p.replace(/\.docx$/i, ".html");
+          savePath = "";
           break;
         }
         case "odt": {
           const r = core.odtImport(await bytes());
           [x, atts] = [r.doc, r.atts];
-          savePath = p.replace(/\.odt$/i, ".html");
+          savePath = "";
           break;
         }
         case "pdf": {
@@ -455,20 +481,22 @@ export async function open(path?: string): Promise<void> {
           const { xml, images } = await io.pdfXml(p);
           const r = core.pdfImport(xml, images);
           [x, atts] = [r.doc, r.atts];
-          savePath = p.replace(/\.pdf$/i, ".html");
+          savePath = "";
           break;
         }
         default: {
           await step("Converting with LibreOffice…");
           const r = core.docxImport(await io.toDocx(p));
           [x, atts] = [r.doc, r.atts];
-          savePath = p.replace(/\.[^.]+$/, ".html");
+          savePath = "";
         }
       }
       await step(`Laying out ${keepName}…`);
-      const existing = allAtts();
-      load(x, [...existing, ...atts], savePath === p ? p : "", savePath === p ? keepName : keepName.replace(/\.[^.]+$/, ".html"));
-      if (savePath !== p) {
+      sourcePane?.flush();
+      if (rev !== at && !(await confirmDiscard())) return; // edited while this file was being read
+      if (job !== openJob) return; // another document was opened meanwhile
+      load(x, atts, savePath, savePath ? keepName : keepName.replace(/\.[^.]+$/, ".html"), stale);
+      if (!savePath) {
         doc.dirty.set(true);
         toast(`Imported ${keepName} — Save to create a Writy .html file.`);
       }
@@ -506,8 +534,7 @@ function usedAtts(x: X): Att[] {
     const s = n.src ?? "";
     if (s.startsWith("#att:")) used.add(s.slice(5));
   });
-  pruneAtts(used);
-  return allAtts();
+  return usedOf(used);
 }
 
 /** The exact .html that Save writes now (for the browser preview). */
@@ -516,27 +543,50 @@ export const fileHtml = (): string => {
   return core.fileBuild(x, usedAtts(x));
 };
 
-let saving: Promise<boolean> | null = null;
-/** Save (as); a second request while one is writing waits for that one instead of racing it. */
-export function save(as = false): Promise<boolean> {
-  return saving ??= saveNow(as).finally(() => (saving = null));
+let saves: Promise<unknown> = Promise.resolve();
+let waiting: { p: Promise<boolean>; g: number } | null = null;
+let choosing = false;
+/** Save (as). Writes run one after another; plain saves still waiting for their turn share one write. */
+export async function save(as = false): Promise<boolean> {
+  if (!view) return false;
+  const g = gen;
+  let to = "";
+  if (as || !doc.path.peek()) {
+    if (choosing) return false; // already asking where
+    choosing = true;
+    try {
+      to = (await chooseTarget(doc.name.peek().replace(/\.[^.]+$/, "") + ".html", ["html", "htm"])) ?? "";
+    } catch (e) {
+      toast(`Could not save: ${friendly(e)}`, "error");
+    } finally {
+      choosing = false;
+    }
+    if (!to) return false;
+  } else if (waiting?.g === g) return await waiting.p;
+  const p: Promise<boolean> = saves.then(() => {
+    if (waiting?.p === p) waiting = null;
+    return write(to, g);
+  });
+  saves = p.catch(() => {});
+  if (!to) waiting = { p, g };
+  return await p;
 }
 
-async function saveNow(as: boolean): Promise<boolean> {
-  if (!view) return false;
-  let path = doc.path.peek();
-  if (as || !path) {
-    const picked = await chooseTarget(doc.name.peek().replace(/\.[^.]+$/, "") + ".html", ["html", "htm"]);
-    if (!picked) return false;
-    path = picked;
-  }
+/** Write the document loaded as `g` (never another one opened in the meantime) to `to`, or to its own file. */
+async function write(to: string, g: number): Promise<boolean> {
+  const path = to || doc.path.peek();
+  if (g !== gen || !path) return false;
   try {
     let at = 0;
-    const r = await busy(`Saving ${baseName(path)}…`, () => {
+    const r = await busy(`Saving ${baseName(path)}…`, async () => {
+      if (g !== gen) return null;
+      sourcePane?.flush();
       const x = currentX();
       at = rev;
-      return io.write(path!, core.fileBuild(x, usedAtts(x)));
+      return await io.write(path, core.fileBuild(x, usedAtts(x)));
     });
+    if (!r) return false;
+    if (g !== gen) return (prefs.addRecent(r.path, r.name, Date.now()), true); // written, but another document is open now
     doc.path.set(r.path);
     doc.name.set(r.name);
     if (rev === at) (doc.dirty.set(false), dropDraft()); // edits made while writing stay unsaved (and drafted)
@@ -550,10 +600,19 @@ async function saveNow(as: boolean): Promise<boolean> {
   }
 }
 
-/** Folder dialog + file name (aio has no native save-as dialog yet). */
-/** Folder, then file name; the right extension is added when the name has none of the accepted ones. */
+/** The native dialog; a desktop without one says so instead of failing silently. */
+async function pick(kind: "open" | "folder"): Promise<string | null> {
+  try {
+    return await prefs.pick(kind);
+  } catch (e) {
+    toast(`Could not show the file dialog: ${friendly(e)}`, "error");
+    return null;
+  }
+}
+
+/** Folder dialog + file name (aio has no native save-as dialog yet). Folder, then file name; the right extension is added when the name has none of the accepted ones. */
 async function chooseTarget(suggest: string, exts: string[]): Promise<string | null> {
-  const dir = await prefs.pick("folder");
+  const dir = await pick("folder");
   if (!dir) return null;
   const typed = (await ask(`Save in ${dir} as:`, suggest))?.trim().replace(/[\\/]/g, "-");
   if (!typed) return null;
@@ -571,6 +630,7 @@ async function chooseTarget(suggest: string, exts: string[]): Promise<string | n
 
 export async function exportAs(kind: "dj" | "md" | "docx" | "odt", to?: string): Promise<void> {
   if (!view) return;
+  sourcePane?.flush();
   const x = currentX();
   const path = to ?? (await chooseTarget(doc.name.peek().replace(/\.[^.]+$/, `.${kind}`), kind === "md" ? ["md", "markdown"] : [kind]));
   if (!path) return;
@@ -589,7 +649,7 @@ export async function exportAs(kind: "dj" | "md" | "docx" | "odt", to?: string):
   } catch (e) {
     return toast(`Export failed: ${friendly(e)}`, "error");
   }
-  if (allAtts().length) toast(`Exported text only — pictures stay in the .html file.`);
+  if (usedAtts(x).length) toast(`Exported text only — pictures stay in the .html file.`);
   else toast(`Exported ${path.replace(/^.*[\\/]/, "")}`);
 }
 
@@ -614,7 +674,7 @@ export async function saveCsv(sheet: string, rows: string[][], to?: string): Pro
 export function preparePrint(): void {
   if (!view) return;
   const x = currentX();
-  const file = new DOMParser().parseFromString(core.fileBuild(x, usedAtts(x)), "text/html");
+  const file = defuse(new DOMParser().parseFromString(core.fileBuild(x, usedAtts(x)), "text/html"));
   let host = document.querySelector<HTMLElement>(".jw-print");
   if (!host) {
     host = document.createElement("div");
@@ -633,6 +693,10 @@ export function print(): void {
 }
 
 // ── source view ──
+
+/** The open source pane: `flush` applies typing still waiting for its pause, `reset` shows the new document. */
+let sourcePane: { flush: () => void; reset: () => void } | null = null;
+export const onSourcePane = (p: typeof sourcePane): void => void (sourcePane = p);
 
 export function setSourceOpen(open: boolean): void {
   sourceOpen = open;
@@ -769,6 +833,8 @@ export { getAtt };
   source: () => core.djotWrite(currentX()),
   html: () => core.fileBuild(currentX(), allAtts()),
   view: () => view,
+  /** Where Save writes ("" = it asks) (tests). */
+  path: () => doc.path.peek(),
   /** Cell selection from the a-th to the b-th table cell, in document order (tests). */
   selectCells: (a: number, b: number) => {
     if (!view) return;

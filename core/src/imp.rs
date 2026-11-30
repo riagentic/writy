@@ -1,6 +1,8 @@
 //! Shared import machinery: styled text runs → nested inlines, rich/pipe tables, lists.
 use crate::ast::{Attrs, Node, merge_str};
 use crate::html::Att;
+use crate::xml::{self, El};
+use quick_xml::{Reader, events::Event};
 
 /// Character formatting of one run of text (Word/ODT/HTML all reduce to this).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -36,7 +38,7 @@ type Key = fn(&Style) -> Option<Node>;
 
 /// Nesting order, outermost first. Each returns the empty container to wrap in.
 const KEYS: &[Key] = &[
-    |s| s.link.as_ref().map(|h| Node::Link { a: Attrs::new(), href: h.clone(), c: vec![] }),
+    |s| s.link.as_ref().filter(|h| safe_link(h)).map(|h| Node::Link { a: Attrs::new(), href: h.clone(), c: vec![] }),
     |s| s.comment.as_ref().map(|a| Node::Span { a: a.clone(), c: vec![] }),
     |s| s.ins.as_ref().map(|a| Node::Ins { a: a.clone(), c: vec![] }),
     |s| s.del.as_ref().map(|a| Node::Del { a: a.clone(), c: vec![] }),
@@ -123,6 +125,112 @@ pub fn clean_heading(c: Vec<Node>) -> Vec<Node> {
         }
     }
     merge_str(out)
+}
+
+// ── untrusted input ──
+
+/// Deepest document tree (nodes), as in `parse`: two JSON levels per node stay inside serde_json's limit of 128.
+pub const MAX_DEPTH: usize = 48;
+
+/// Is this container too deep to keep? Its contents then go to its parent.
+/// Items, terms and details follow their list; leaf blocks and tables always stay.
+pub fn too_deep(n: &Node, depth: usize) -> bool {
+    use Node::*;
+    match n {
+        List { .. } | Dl { .. } => depth + 1 >= MAX_DEPTH, // room for the items
+        Blockquote { .. } | Div { .. } | Footnote { .. } | Emph { .. } | Strong { .. } | Mark { .. } | Sup { .. } | Sub { .. } => depth >= MAX_DEPTH,
+        Ins { .. } | Del { .. } | Span { .. } | Link { .. } => depth >= MAX_DEPTH,
+        Image { .. } => depth > MAX_DEPTH + 3, // keeps the pictures of the deepest table; only pictures inside alt texts go further
+        _ => false,
+    }
+}
+
+/// Inlines standing directly among blocks → paragraphs.
+pub fn wrap_inlines(c: Vec<Node>) -> Vec<Node> {
+    if !c.iter().any(Node::is_inline) {
+        return c;
+    }
+    let mut out: Vec<Node> = vec![];
+    let mut run = vec![];
+    for k in c {
+        if k.is_inline() {
+            run.push(k);
+            continue;
+        }
+        if !run.is_empty() {
+            out.push(Node::para(std::mem::take(&mut run)));
+        }
+        out.push(k);
+    }
+    if !run.is_empty() {
+        out.push(Node::para(run));
+    }
+    out
+}
+
+/// Flatten everything below `MAX_DEPTH` into its parent.
+pub fn cap_depth(mut n: Node) -> Node {
+    fn cap(c: Vec<Node>, depth: usize) -> Vec<Node> {
+        let mut out = Vec::with_capacity(c.len());
+        for mut n in c {
+            let orphan = depth >= MAX_DEPTH && matches!(n, Node::Item { .. } | Node::Term { .. } | Node::Dd { .. });
+            let flat = orphan || too_deep(&n, depth);
+            let kids = n.kids_mut().map(std::mem::take).unwrap_or_default();
+            if let (true, Node::Term { .. }) = (orphan, &n) {
+                out.push(Node::para(cap(kids, MAX_DEPTH)));
+            } else if flat {
+                out.extend(cap(kids, depth.max(MAX_DEPTH)));
+            } else {
+                if let Some(k) = n.kids_mut() {
+                    *k = cap(kids, depth + 1);
+                }
+                out.push(n);
+            }
+        }
+        out
+    }
+    if let Some(k) = n.kids_mut() {
+        *k = cap(std::mem::take(k), 1);
+    }
+    n
+}
+
+/// XML of sane nesting → tree (the tree is walked recursively).
+pub fn xml(s: &str) -> Result<El, String> {
+    let mut r = Reader::from_str(s);
+    let mut depth = 0usize;
+    loop {
+        match r.read_event() {
+            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            Ok(Event::Eof) | Err(_) => break, // errors are reported by the parser
+            Ok(_) => {}
+        }
+        if depth > 256 {
+            return Err("the file is nested too deeply".into());
+        }
+    }
+    xml::parse(s)
+}
+
+/// `scheme` of an absolute URL, read like a browser does (leading blanks, tabs and line breaks ignored). Drive letters are paths,
+/// and so is `Screenshot 12:30.png`.
+fn scheme(url: &str) -> Option<String> {
+    let u: String = url.trim_start_matches(|c: char| c <= ' ' || c.is_whitespace()).chars().filter(|c| !"\t\r\n".contains(*c)).collect();
+    let s = u.split_once(':')?.0.to_ascii_lowercase();
+    (s.len() > 1 && s.starts_with(|c: char| c.is_ascii_alphabetic()) && s.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))).then_some(s)
+}
+
+/// Any address but those a browser runs (`javascript:` …) or renders as a page of their own (`data:`).
+pub fn safe_link(url: &str) -> bool {
+    scheme(url).is_none_or(|s| !matches!(s.as_str(), "javascript" | "vbscript" | "livescript" | "data" | "blob" | "filesystem" | "view-source"))
+}
+
+pub fn safe_media(url: &str) -> bool {
+    match scheme(url).as_deref() {
+        Some("data") => url.trim_start().get(5..11).is_some_and(|m| m.eq_ignore_ascii_case("image/")),
+        s => s.is_none_or(|s| matches!(s, "http" | "https" | "file")),
+    }
 }
 
 // ── tables ──
@@ -290,7 +398,7 @@ pub fn nest_lists(items: Vec<ListPara>) -> Vec<Node> {
     let items: Vec<ListPara> = items
         .into_iter()
         .map(|mut i| {
-            i.level -= min;
+            i.level = (i.level - min).min(MAX_DEPTH / 2);
             i
         })
         .collect();

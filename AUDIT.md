@@ -4,7 +4,7 @@ Each feature is checked in the real app (headless browser against `am start --cl
 
 Status: ⬜ not audited · 🔧 broken/incomplete, being fixed · ✅ works, tested (test file in brackets)
 
-Run: `am start --client=server-only`, then `JW_URL=<url> deno test -A tests/e2e/` (app.test + audit.test, 99 steps).
+Run: `am start --client=server-only`, then `JW_URL=<url> deno test -A tests/e2e/` (app.test + audit.test + regress.test, 116 steps).
 
 ## 1. Pages & layout
 
@@ -74,7 +74,7 @@ Run: `am start --client=server-only`, then `JW_URL=<url> deno test -A tests/e2e/
 | #    | Feature                                                                  | Status | Notes                                                                                                                                                                                           |
 | ---- | ------------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 5.1  | Light / dark / system theme, status-bar toggle                           | ✅     | fixed: dark theme turned the document dark; now only the app follows the theme (audit.test 5.1)                                                                                                 |
-| 5.2  | Options dialog                                                           | ✅     | app-only settings, labelled; document settings live in Layout (audit.test 5.2)                                                                                                                  |
+| 5.2  | Options dialog                                                           | ✅     | app-only settings, labelled; document settings live in Document (audit.test 5.2)                                                                                                                |
 | 5.3  | Navigation pane                                                          | ✅     | (audit.test 5.3)                                                                                                                                                                                |
 | 5.4  | Source view (two-way sync)                                               | ✅     | (audit.test 5.4)                                                                                                                                                                                |
 | 5.5  | Reviewing pane                                                           | ✅     | own icon (app.test reviewing pane)                                                                                                                                                              |

@@ -160,6 +160,9 @@ function cycleRegion(dir: 1 | -1) {
   regions[(i + dir + regions.length) % regions.length]?.focus();
 }
 
+/** Is the caret in a plain field or the source pane (which paste as plain text themselves)? */
+const inField = (): boolean => !!document.activeElement?.matches("input, textarea, .cm-content");
+
 /** Ctrl+] / Ctrl+[: next / previous font size from the caret's current size. */
 const withSize = (dir: 1 | -1) => {
   const v = getView();
@@ -175,29 +178,32 @@ export default function App(): JSX.Element {
   effect(() => void document.documentElement.classList.toggle("jw-painting", !!painter.value));
   effect(() => void (document.title = `${doc.dirty.value ? "• " : ""}${doc.name.value} — Writy`)); // window/taskbar title
   const any = { ignoreInInput: false };
-  onGlobalKey("s", (e) => (e.preventDefault(), save()), { ...any, mod: true, shift: false });
-  onGlobalKey("s", (e) => (e.preventDefault(), save(true)), { ...any, mod: true, shift: true });
-  onGlobalKey("o", (e) => (e.preventDefault(), open()), { ...any, mod: true, shift: false });
-  onGlobalKey("n", (e) => (e.preventDefault(), newDoc()), { ...any, mod: true, shift: false });
-  onGlobalKey("p", (e) => (e.preventDefault(), print()), { ...any, mod: true, shift: false });
-  onGlobalKey("f", (e) => (e.preventDefault(), findMode.set(findMode.peek() || "find")), { ...any, mod: true, shift: false });
-  onGlobalKey("h", (e) => (e.preventDefault(), findMode.set("replace")), { ...any, mod: true, shift: false });
-  onGlobalKey("k", (e) => (e.preventDefault(), editLink()), { ...any, mod: true, shift: false });
-  onGlobalKey("v", (e) => (e.preventDefault(), paste(true)), { ...any, mod: true, shift: true });
-  onGlobalKey("f1", (e) => (e.preventDefault(), prefs.toggleRibbon()), { ...any, mod: true });
-  onGlobalKey("=", (e) => (e.preventDefault(), zoomBy(1)), { ...any, mod: true, shift: false });
-  onGlobalKey("+", (e) => (e.preventDefault(), zoomBy(1)), { ...any, mod: true, shift: true });
-  onGlobalKey("-", (e) => (e.preventDefault(), zoomBy(-1)), { ...any, mod: true, shift: false });
-  onGlobalKey("0", (e) => (e.preventDefault(), setZoom(100)), { ...any, mod: true, shift: false });
-  onGlobalKey("e", (e) => (e.preventDefault(), toggleTrack()), { ...any, mod: true, shift: true });
-  onGlobalKey("]", (e) => (e.preventDefault(), withSize(1)), { ...any, mod: true, shift: false });
-  onGlobalKey("[", (e) => (e.preventDefault(), withSize(-1)), { ...any, mod: true, shift: false });
-  onGlobalKey("f1", (e) => (e.preventDefault(), showShortcuts()), { ...any, mod: false });
-  onGlobalKey("/", (e) => (e.preventDefault(), showShortcuts()), { ...any, mod: true });
-  onGlobalKey("f6", (e) => (e.preventDefault(), cycleRegion(1)), { ...any, mod: false, shift: false });
-  onGlobalKey("f6", (e) => (e.preventDefault(), cycleRegion(-1)), { ...any, mod: false, shift: true });
-  onGlobalKey("f2", (e) => (e.preventDefault(), previewOpen.set(!previewOpen.peek())), { ...any, mod: true });
-  onGlobalKey("f5", (e) => (e.preventDefault(), present(e.shiftKey)), { ...any, mod: false });
+  // not while a dialog asks something (its answer belongs to this document), nor when a field already used the key
+  const key: typeof onGlobalKey = (k, f, o) =>
+    onGlobalKey(k, (e) => document.querySelector(".jw-modal-back > :not(.jw-settings)") ? e.preventDefault() : (e.defaultPrevented && inField()) || f(e), o);
+  key("s", (e) => (e.preventDefault(), save()), { ...any, mod: true, shift: false });
+  key("s", (e) => (e.preventDefault(), save(true)), { ...any, mod: true, shift: true });
+  key("o", (e) => (e.preventDefault(), open()), { ...any, mod: true, shift: false });
+  key("n", (e) => (e.preventDefault(), newDoc()), { ...any, mod: true, shift: false });
+  key("p", (e) => (e.preventDefault(), print()), { ...any, mod: true, shift: false });
+  key("f", (e) => (e.preventDefault(), findMode.set(findMode.peek() || "find")), { ...any, mod: true, shift: false });
+  key("h", (e) => (e.preventDefault(), findMode.set("replace")), { ...any, mod: true, shift: false });
+  key("k", (e) => (e.preventDefault(), editLink()), { ...any, mod: true, shift: false });
+  key("v", (e) => inField() || (e.preventDefault(), paste(true)), { ...any, mod: true, shift: true });
+  key("f1", (e) => (e.preventDefault(), prefs.toggleRibbon()), { ...any, mod: true });
+  key("=", (e) => (e.preventDefault(), zoomBy(1)), { ...any, mod: true, shift: false });
+  key("+", (e) => (e.preventDefault(), zoomBy(1)), { ...any, mod: true, shift: true });
+  key("-", (e) => (e.preventDefault(), zoomBy(-1)), { ...any, mod: true, shift: false });
+  key("0", (e) => (e.preventDefault(), setZoom(100)), { ...any, mod: true, shift: false });
+  key("e", (e) => (e.preventDefault(), toggleTrack()), { ...any, mod: true, shift: true });
+  key("]", (e) => (e.preventDefault(), withSize(1)), { ...any, mod: true, shift: false });
+  key("[", (e) => (e.preventDefault(), withSize(-1)), { ...any, mod: true, shift: false });
+  key("f1", (e) => (e.preventDefault(), showShortcuts()), { ...any, mod: false });
+  key("/", (e) => (e.preventDefault(), showShortcuts()), { ...any, mod: true });
+  key("f6", (e) => (e.preventDefault(), cycleRegion(1)), { ...any, mod: false, shift: false });
+  key("f6", (e) => (e.preventDefault(), cycleRegion(-1)), { ...any, mod: false, shift: true });
+  key("f2", (e) => (e.preventDefault(), previewOpen.set(!previewOpen.peek())), { ...any, mod: true });
+  key("f5", (e) => (e.preventDefault(), present(e.shiftKey)), { ...any, mod: false });
   onMount(() => {
     addEventListener("beforeunload", beforeLeave);
     addEventListener("beforeprint", preparePrint);

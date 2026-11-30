@@ -55,7 +55,6 @@ fn att() -> Vec<Att> {
 fn build_and_read_back() {
     let doc = parse(DOC);
     let html = file::build(doc, &att());
-    std::fs::write(std::env::temp_dir().join("jw-test.html"), &html).ok();
     assert!(html.contains("<td class=\"num\">2.40</td>"), "formula evaluated");
     assert!(html.contains("<td class=\"num\">4.90</td>"), "sum evaluated");
     assert!(html.contains("data-calc=\"sales!D4\">4.90<"), "calc span");

@@ -58,7 +58,7 @@ export default function FindBar(): JSX.Element {
   const keys = (e: KeyboardEvent) => {
     if (e.key === "Escape") (e.preventDefault(), close());
     else if (e.key === "Enter" && (e.target as HTMLElement).dataset.role === "find") (e.preventDefault(), run(e.shiftKey ? findPrev : findNext)());
-    else if (e.key === "Enter") (e.preventDefault(), run((v) => replaceOne(v, rep))());
+    else if (e.key === "Enter" && (e.target as HTMLElement).dataset.role === "replace") (e.preventDefault(), run((v) => replaceOne(v, rep))());
   };
   return (
     <div class="jw-findbar" role="search" aria-label="Find and replace" onKeyDown={keys}>

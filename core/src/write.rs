@@ -75,11 +75,7 @@ pub fn write(doc: &Node) -> String {
         parts.push(s);
         prev = Some(b);
     }
-    for n in notes {
-        if let Node::Footnote { label, c } = n {
-            parts.push(item(&format!("[^{label}]:"), &blocks(c, Mode::Plain), 2));
-        }
-    }
+    parts.extend(notes.into_iter().map(checked_block));
     let mut out = parts.join("\n\n");
     out.push('\n');
     out
@@ -108,11 +104,17 @@ pub fn normalize(mut n: Node) -> Node {
     }
     match &mut n {
         Node::Para { c, .. } | Node::Heading { c, .. } | Node::Term { c } | Node::Caption { c } | Node::Cell { c, .. } => trim_line(c),
-        Node::List { tight, c, .. } => {
+        Node::List { marker, start, tight, c, .. } => {
             if c.iter().any(|i| i.kids().len() > 1) {
                 *tight = false;
             }
+            if let Some(l) = marker.chars().find(|ch| matches!(ch, 'a' | 'A'))
+                && !alpha_ok(*start, c.len() as u64)
+            {
+                *marker = marker.replace(l, "1");
+            }
         }
+        Node::Item { c, .. } if matches!(c.as_slice(), [Node::Para { a, c }] if a.is_empty() && c.is_empty()) => c.clear(),
         Node::Table { c, .. } => c.sort_by_key(|k| !matches!(k, Node::Caption { .. })), // caption first, rows in order
         Node::Link { href, .. } => *href = dest(href),
         Node::Image { src, .. } => *src = dest(src),
@@ -128,6 +130,12 @@ pub fn normalize(mut n: Node) -> Node {
     n
 }
 
+/// Can Djot number `n` items with letters from `start`? One letter only (up to z), and not where it reads as a roman numeral.
+fn alpha_ok(start: u64, n: u64) -> bool {
+    let roman = [3, 4, 9, 12, 13, 22, 24].contains(&start) && n < 2 || start == 3 || start == 12;
+    start + n <= 27 && !roman
+}
+
 fn delim(n: &Node) -> bool {
     matches!(n, Node::Emph { .. } | Node::Strong { .. } | Node::Mark { .. } | Node::Sup { .. } | Node::Sub { .. } | Node::Ins { .. } | Node::Del { .. })
 }
@@ -137,6 +145,9 @@ fn norm_inlines(c: Vec<Node>) -> Vec<Node> {
     for mut n in c {
         if matches!(n, Node::Soft) {
             n = Node::str(" ");
+        }
+        if matches!(&n, Node::Verb { s, .. } | Node::Math { s, .. } | Node::RawI { s, .. } if s.is_empty()) {
+            continue; // Djot cannot write them, and nothing shows
         }
         if delim(&n) {
             let k = n.kids_mut().unwrap();
@@ -276,7 +287,7 @@ fn item(head: &str, body: &str, ind: usize) -> String {
     out
 }
 
-fn fence(ch: char, s: &str, min: usize) -> String {
+pub(crate) fn fence(ch: char, s: &str, min: usize) -> String {
     let mut run = 0;
     let mut max = 0;
     for c in s.chars() {
@@ -343,7 +354,9 @@ fn block(n: &Node, m: Mode) -> String {
             let text = inlines(c, if wrap { m } else { Mode::Safe }, Ctx::Block);
             with_attrs(Some(a), if wrap { reflow(&text) } else { text })
         }
-        Node::Heading { a, level, c } => with_attrs(Some(a), format!("{} {}", "#".repeat(*level as usize), inlines(c, m, Ctx::Line)).trim_end().to_string()),
+        Node::Heading { a, level, c } => {
+            with_attrs(Some(a), format!("{} {}", "#".repeat(*level as usize), inlines(c, m, Ctx::Head)).trim_end_matches(' ').to_string())
+        }
         Node::Blockquote { a, c } => {
             let inner = blocks(c, m);
             let q = if inner.is_empty() {
@@ -368,7 +381,9 @@ fn block(n: &Node, m: Mode) -> String {
                         (true, _) => format!("{mk} [ ]"),
                         _ => mk.clone(),
                     };
-                    item(&head, &blocks(kids, m), mk.chars().count() + 1)
+                    let body = blocks(kids, m);
+                    // a bare marker would be text: an empty item holds an empty comment
+                    item(&head, if body.is_empty() { "{% %}" } else { &body }, mk.chars().count() + 1)
                 })
                 .collect();
             with_attrs(Some(a), items.join(if *tight { "\n" } else { "\n\n" }))
@@ -476,7 +491,8 @@ fn table(c: &[Node], m: Mode) -> String {
 #[derive(Clone, Copy, PartialEq)]
 enum Ctx {
     Block, // paragraph: line-start escaping applies
-    Line,  // heading / term / caption: one line
+    Head,  // heading: one line, hard breaks go on in the next
+    Line,  // term / caption: one line
     Cell,  // table cell: one line, `|` escaped
 }
 
@@ -501,13 +517,13 @@ fn inline(n: &Node, m: Mode, ctx: Ctx, o: &mut String, next: Option<&Node>) {
         o.push_str(open);
         inlines_into(c, m, ctx, o);
         o.push_str(close);
-        o.push_str(&attrs(a));
+        o.push_str(&cell_safe(attrs(a), ctx));
     };
     let safe = m == Mode::Safe;
     match n {
         Node::Str { s } => esc(s, m, ctx, o, next),
         Node::Soft => o.push(if ctx == Ctx::Block { '\n' } else { ' ' }),
-        Node::Hard => o.push_str(if ctx == Ctx::Block { "\\\n" } else { " " }),
+        Node::Hard => o.push_str(if matches!(ctx, Ctx::Block | Ctx::Head) { "\\\n" } else { " " }),
         Node::Sym { s } => {
             o.push(':');
             o.push_str(s);
@@ -563,28 +579,35 @@ fn inline(n: &Node, m: Mode, ctx: Ctx, o: &mut String, next: Option<&Node>) {
         }
         Node::Image { a, src, c } => wrap(o, "![", &format!("]({})", dest(src)), c, a),
         Node::Verb { a, s } => {
-            let f = fence('`', s, 1);
-            let pad = if s.starts_with('`') || s.ends_with('`') { " " } else { "" };
-            o.push_str(&format!("{f}{pad}{s}{pad}{f}"));
-            o.push_str(&attrs(a));
+            o.push_str(&ticks(s));
+            o.push_str(&cell_safe(attrs(a), ctx));
         }
         Node::Math { display, s } => {
-            let f = fence('`', s, 1);
-            let pad = if s.starts_with('`') || s.ends_with('`') { " " } else { "" };
-            o.push_str(&format!("{}{f}{pad}{s}{pad}{f}", if *display { "$$" } else { "$" }));
+            o.push_str(if *display { "$$" } else { "$" });
+            o.push_str(&ticks(s));
         }
         Node::RawI { format, s } => {
-            let f = fence('`', s, 1);
-            let pad = if s.starts_with('`') || s.ends_with('`') { " " } else { "" };
-            o.push_str(&format!("{f}{pad}{s}{pad}{f}{{={format}}}"));
+            o.push_str(&format!("{}{{={format}}}", ticks(s)));
         }
         _ => {}
     }
 }
 
-/// Link/image destinations: Djot has no escapes there, so URL-encode what would end them.
+/// `` `s` `` with enough backticks; Djot drops one space between the fence and a backtick of the text.
+fn ticks(s: &str) -> String {
+    let f = fence('`', s, 1);
+    let pad = |edge: bool| if edge { " " } else { "" };
+    format!("{f}{}{s}{}{f}", pad(s.starts_with('`')), pad(s.ends_with('`')))
+}
+
+/// Attributes inside a table cell: a bare `|` would end the cell.
+fn cell_safe(attrs: String, ctx: Ctx) -> String {
+    if ctx == Ctx::Cell { attrs.replace('|', "\\|") } else { attrs }
+}
+
+/// Link/image destinations: Djot has no escapes there, so URL-encode what would end them (`|`: a table cell).
 pub fn dest(u: &str) -> String {
-    u.replace(' ', "%20").replace('(', "%28").replace(')', "%29").replace('<', "%3C").replace('>', "%3E")
+    u.replace(' ', "%20").replace('(', "%28").replace(')', "%29").replace('<', "%3C").replace('>', "%3E").replace('|', "%7C")
 }
 
 fn esc(s: &str, m: Mode, ctx: Ctx, o: &mut String, next: Option<&Node>) {
@@ -596,7 +619,8 @@ fn esc(s: &str, m: Mode, ctx: Ctx, o: &mut String, next: Option<&Node>) {
         let nx = ch.get(i + 1).copied();
         let line_start = ctx == Ctx::Block && at_line_start(o);
         if c == '\u{a0}' {
-            o.push_str("\\ ");
+            // `\ ` at the end of a line is no space to Djot: there the character itself
+            o.push_str(if nx.is_none_or(char::is_whitespace) { "\u{a0}" } else { "\\ " });
             continue;
         }
         // a breakable space in paragraph text: decided later by `reflow`
