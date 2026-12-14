@@ -213,8 +213,8 @@ export function paginate(v: pmView.EditorView, b: Box | null): number {
       const y = natural + shift;
       const brk = u.node.type.name === "page_break";
       const keep = u.node.type.name === "heading" && i + 1 < list.length ? fits[i + 1] + 12 : 0; // heading stays with what follows
-      // a page break never moves: its marker may sit in the bottom margin (pushing it left an empty page, unlike print)
-      const h = brk ? 0 : fits[i] + keep <= room ? fits[i] + keep : fits[i];
+      // a page break never moves: its marker (and the gap above it) may sit in the bottom margin (pushing it left an empty page, unlike print)
+      const h = brk ? -b.bottom - b.gap : fits[i] + keep <= room ? fits[i] + keep : fits[i];
       const target = place(y, h, b, u.force);
       const D = target > y + 0.5 ? target - y + hh[i] : 0; // a moved row starts below its repeated header
       shift += D;

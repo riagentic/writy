@@ -285,6 +285,12 @@ Deno.test({ name: "regressions: hostile and odd documents", ignore: !URL_, sanit
       }
     });
 
+    await t.step("a page break after a full page adds no empty page", async () => {
+      await p.eval(`jw.load(${q('``` =meta\npage: A4\nmargin: 20mm\n```\n\n{style="height:965px;margin:0"}\nFull\n\n{.page-break}\n* * *\n\nNext')})`);
+      await wait(400);
+      assertStringIncludes(await p.eval<string>(`document.querySelector(".jw-status").innerText`), "of 2");
+    });
+
     await t.step("absurd nesting does not kill the core", async () => {
       for (const s of ["> ".repeat(5000) + "deep", "``` =sheet\n| =" + "(".repeat(1000) + "1 |\n```", "::: a\n".repeat(3000) + "deep", "_{".repeat(3000)]) {
         await p.eval(`jw.load(${q(s)})`);
