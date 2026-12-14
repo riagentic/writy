@@ -213,8 +213,44 @@ export async function mount(el: HTMLElement): Promise<void> {
   doc.ready.set(true);
   afterLoad();
   setInterval(saveDraft, ORPHAN_MS / 3); // heartbeat: a live window's draft never looks orphaned
-  recover();
+  comeBack().then(recover);
   follow();
+}
+
+// ── the window is loaded again (Ctrl+R, aio's reload after a code change): same document, same place ──
+
+/** Kept by the browser for as long as this window lives. */
+const SEAT = "writy:open";
+const canvas = () => document.querySelector<HTMLElement>(".jw-canvas");
+
+addEventListener("pagehide", () => {
+  try {
+    sessionStorage.setItem(SEAT, JSON.stringify({ path: doc.path.peek(), top: canvas()?.scrollTop ?? 0 }));
+  } catch { /* no storage here: the window starts empty */ }
+});
+
+async function comeBack(): Promise<void> {
+  try {
+    const { path, top } = JSON.parse(sessionStorage.getItem(SEAT) ?? "{}");
+    if (!path || !(await api.exists(path))) return;
+    await open(path);
+    if (doc.path.peek() === path) scrollBack(top);
+  } catch { /* nothing to come back to */ }
+}
+
+/** Scroll the page to `top`, and hold it there while the pages are laid out (until then the page may be too short), unless the person moves. */
+function scrollBack(top: number): void {
+  const moves = ["wheel", "pointerdown", "keydown"];
+  let left = 20;
+  const stop = () => void (left = 0);
+  moves.forEach((m) => addEventListener(m, stop, { once: true, capture: true }));
+  const go = () => {
+    const c = canvas();
+    if (c && left > 0) c.scrollTop = top;
+    if (left-- > 0) setTimeout(go, 50);
+    else moves.forEach((m) => removeEventListener(m, stop, { capture: true }));
+  };
+  go();
 }
 
 let statsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -381,15 +417,12 @@ async function reload(now: string, force = false): Promise<void> {
     return;
   }
   if (!force && fileHtml() === text) return onDisk(d.path, now); // only its date changed: keep the undo history
-  const canvas = document.querySelector<HTMLElement>(".jw-canvas");
-  const top = canvas?.scrollTop ?? 0, caret = view.state.selection.from, job = openJob;
+  const top = canvas()?.scrollTop ?? 0, caret = view.state.selection.from, job = openJob;
   load(x, o.atts, d.path, doc.name.peek(), o.stale, now);
   openJob = job; // the same document: a file being opened right now still comes next
   const s = view.state;
   view.dispatch(s.tr.setSelection(state.Selection.near(s.doc.resolve(Math.min(caret, s.doc.content.size)))));
-  const back = () => canvas && (canvas.scrollTop = top);
-  back();
-  requestAnimationFrame(() => requestAnimationFrame(back)); // the pages are laid out again in the next frame
+  scrollBack(top);
   toast("Updated: the file was changed outside Writy.");
 }
 

@@ -56,6 +56,19 @@ Deno.test({ name: "the open file changes outside", ignore: !URL_, sanitizeResour
       assertEquals(await bar(p), "");
     });
 
+    await t.step("a reloaded window comes back to the same document and place, and still follows the file", async () => {
+      await p.eval("window.__old = true");
+      await p.cdp("Page.reload");
+      await until("the document again", async () => await p.eval<boolean>(`!window.__old && jw.source().includes("Line 199 beta")`).catch(() => false));
+      await wait(500);
+      assertEquals(await p.eval<string>("jw.path()"), file);
+      assertEquals(await p.eval<number>(`document.querySelector(".jw-canvas").scrollTop`), 2500);
+      await swap("Line 0 beta", "Line 0 BETA");
+      await until("the next version", async () => (await src(p)).includes("Line 0 BETA"));
+      await swap("Line 0 BETA", "Line 0 beta");
+      await until("the first version", async () => (await src(p)).includes("Line 0 beta"));
+    });
+
     await t.step("a file replaced by another one (how most editors save) is followed too, again and again", async () => {
       for (const [a, b] of [["beta", "gamma"], ["gamma", "delta"]]) {
         await Deno.writeTextFile(`${tmp}/new`, (await read()).replaceAll(a, b));

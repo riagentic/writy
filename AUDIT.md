@@ -5,7 +5,7 @@ Each feature is checked in the real app (headless browser against `am start --cl
 Status: ⬜ not audited · 🔧 broken/incomplete, being fixed · ✅ works, tested (test file in brackets)
 
 Run: `XDG_DATA_HOME=<empty dir> am start --client=server-only`, then `XDG_DATA_HOME=<same dir> JW_URL=<url> deno test -A tests/e2e/` (app.test + audit.test +
-regress.test + outside.test, 127 steps). The empty folder keeps your own recovery drafts out of the tests.
+regress.test + outside.test, 131 steps). The empty folder keeps your own recovery drafts out of the tests.
 
 ## 1. Pages & layout
 
@@ -101,7 +101,7 @@ regress.test + outside.test, 127 steps). The empty folder keeps your own recover
 | 6.7  | Unsaved-changes prompt (new/open/close window)        | ✅     | fixed: desktop close button did nothing with unsaved work (silent veto) → asks Save / Don't Save / Cancel (audit.test 6.7)                                                                                                                                                      |
 | 6.8  | Saved .html opens in a browser, looks like the editor | ✅     | (app.test opens without Writy)                                                                                                                                                                                                                                                  |
 | 6.9  | Copy/paste inside app, from Word/Docs/web, plain      | ✅     | (app.test paste steps)                                                                                                                                                                                                                                                          |
-| 6.10 | Open file changed by another program                  | ✅     | reloads by itself at the same place; with unsaved edits a bar asks (Reload / Keep mine); Save asks before it replaces a newer version (outside.test)                                                                                                                            |
+| 6.10 | Open file changed by another program                  | ✅     | reloads by itself at the same place; with unsaved edits a bar asks (Reload / Keep mine); Save asks before it replaces a newer version; a reloaded window reopens its document (outside.test)                                                                                    |
 
 ## 7. Quality
 
