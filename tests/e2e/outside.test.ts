@@ -77,6 +77,18 @@ Deno.test({ name: "the open file changes outside", ignore: !URL_, sanitizeResour
       }
     });
 
+    await t.step("pages stay in order after an update that keeps the document's height", async () => {
+      await fresh("First\n\n{.page-break}\n* * *\n\nSecond alpha");
+      const top = () =>
+        p.eval<number>(`[...document.querySelectorAll(".ProseMirror p")].at(-1).offsetTop - document.querySelectorAll(".jw-sheet")[1].offsetTop`);
+      const before = await top();
+      assert(before > 0, "the text after the break starts on the second sheet");
+      await swap("alpha", "gamma");
+      await until("the new version", async () => (await src(p)).includes("gamma"));
+      await wait(500);
+      assertEquals(await top(), before);
+    });
+
     await t.step("our own save is not taken for an outside change; a touched file keeps the undo history", async () => {
       await fresh("Start");
       await edit("MINE");

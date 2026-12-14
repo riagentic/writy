@@ -19,7 +19,10 @@ export const onRelayout = (f: () => void): void => void (relayout = f);
 
 export const pagesPlugin = new state.Plugin<pmView.DecorationSet>({
   key,
-  view: () => ({ update: (v, prev) => void (prev.doc !== v.state.doc && relayout()) }),
+  view: () => {
+    relayout(); // another document was loaded: its pages are not laid out yet, also when it is as tall as the last one
+    return { update: (v, prev) => void (prev.doc !== v.state.doc && relayout()) };
+  },
   state: {
     init: () => pmView.DecorationSet.empty,
     apply: (tr, set) => tr.getMeta(key) ?? set.map(tr.mapping, tr.doc),
