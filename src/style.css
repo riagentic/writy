@@ -417,6 +417,15 @@ input {
 .ProseMirror p:has(> br.ProseMirror-trailingBreak:only-child) {
   min-height: 1.5em;
 }
+/* ProseMirror's caret helpers beside a picture: a document's own `img` rules (=css) must not size them */
+.ProseMirror img.ProseMirror-separator {
+  display: inline !important;
+  width: 0 !important;
+  height: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+}
 .ProseMirror-selectednode {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;

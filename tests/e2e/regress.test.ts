@@ -241,6 +241,21 @@ Deno.test({ name: "regressions: hostile and odd documents", ignore: !URL_, sanit
       }
     });
 
+    await t.step("a document's own picture styles never reach the editor's caret helpers", async () => {
+      const dot = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+      await p.eval(
+        `jw.load(${
+          q("``` =css\n.jw-page img { display: block; width: 100%; margin: 9px; border: 3px solid red }\n```\n\n::: table\n- - ![dot](" + dot + ")\n:::")
+        })`,
+      );
+      await wait(400);
+      const sizes = await p.eval<number[][]>(
+        `[...document.querySelectorAll(".ProseMirror-separator")].map((e) => [e.offsetWidth, e.offsetHeight, parseFloat(getComputedStyle(e).marginBottom)])`,
+      );
+      assert(sizes.length > 0, "the picture has caret helpers");
+      sizes.forEach((s) => assertEquals(s, [0, 0, 0]));
+    });
+
     await t.step("absurd nesting does not kill the core", async () => {
       for (const s of ["> ".repeat(5000) + "deep", "``` =sheet\n| =" + "(".repeat(1000) + "1 |\n```", "::: a\n".repeat(3000) + "deep", "_{".repeat(3000)]) {
         await p.eval(`jw.load(${q(s)})`);
