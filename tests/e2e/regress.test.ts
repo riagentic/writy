@@ -256,6 +256,35 @@ Deno.test({ name: "regressions: hostile and odd documents", ignore: !URL_, sanit
       sizes.forEach((s) => assertEquals(s, [0, 0, 0]));
     });
 
+    await t.step("a floating picture stands beside the text in the editor, as in the saved file", async () => {
+      const pic = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>')}`;
+      // [picture left, right, width] in px from the edges of the text column, 1 = it reaches below the text beside it
+      const at = (root: string) =>
+        `(() => { const r = document.querySelector(${
+          q(root)
+        }), i = r.querySelector("img[alt=pic]").getBoundingClientRect(), t = [...r.querySelectorAll("p")].find((e) => e.textContent.includes("Beside")).getBoundingClientRect();
+          return [i.left - t.left, t.right - i.right, i.width, i.bottom > t.bottom].map(Math.round); })()`;
+      const dir = await Deno.makeTempDir({ prefix: "jw-float-" });
+      try {
+        for (const a of ["float=right width=30mm", "float=left width=30mm", 'float=right width="50%"', 'width="50%"']) {
+          await p.eval(`jw.load(${q("``` =css\n.pic { margin: 0; line-height: 0 }\n```\n\n{.pic}\n![pic](" + pic + "){" + a + "}\n\nBeside the picture.")})`);
+          await wait(300);
+          const editor = await p.eval<number[]>(at(".ProseMirror"));
+          await Deno.writeTextFile(`${dir}/f.html`, await p.eval<string>("jw.html()"));
+          const f = await launch(`file://${dir}/f.html`, { width: 1300, height: 900 });
+          try {
+            await wait(300);
+            const saved = await f.eval<number[]>(at("main"));
+            editor.forEach((v, i) => assert(Math.abs(v - saved[i]) <= 2, `${a}: editor ${editor}, saved file ${saved}`));
+          } finally {
+            await f.close();
+          }
+        }
+      } finally {
+        await Deno.remove(dir, { recursive: true });
+      }
+    });
+
     await t.step("absurd nesting does not kill the core", async () => {
       for (const s of ["> ".repeat(5000) + "deep", "``` =sheet\n| =" + "(".repeat(1000) + "1 |\n```", "::: a\n".repeat(3000) + "deep", "_{".repeat(3000)]) {
         await p.eval(`jw.load(${q(s)})`);

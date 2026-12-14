@@ -70,6 +70,10 @@ class MediaView extends Atom {
     Object.assign(media, domAttrs(a));
     const st = domAttrs(a).style;
     if (st) media.setAttribute("style", st);
+    // the box around the picture takes its place in the text: what is relative to the text must be set there
+    this.dom.style.cssText = a.float ? `float:${a.float};margin:${a.float === "left" ? "0 1em .5em 0" : "0 0 .5em 1em"}` : ""; // as the saved file (core/src/html.rs)
+    if (a.float) (media.style.float = "none", media.style.margin = "0");
+    if (a.width?.endsWith("%")) (this.dom.style.width = a.width, media.style.width = "100%");
     media.draggable = false;
     const grip = h("span", "jw-grip");
     grip.onmousedown = (e) => this.resize(e, media);
@@ -82,7 +86,7 @@ class MediaView extends Atom {
     const w0 = media.getBoundingClientRect().width / getZoom();
     const max = (this.view.dom as HTMLElement).clientWidth - 2; // never wider than the text column
     let w = 0; // px; 0 = not dragged
-    const mv = (ev: MouseEvent) => (media.style.width = `${w = Math.min(max, Math.max(24, w0 + (ev.clientX - x0) / getZoom()))}px`);
+    const mv = (ev: MouseEvent) => (this.dom.style.width = "", media.style.width = `${w = Math.min(max, Math.max(24, w0 + (ev.clientX - x0) / getZoom()))}px`);
     const up = () => {
       removeEventListener("mousemove", mv);
       removeEventListener("mouseup", up);
