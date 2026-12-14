@@ -256,6 +256,15 @@ Deno.test({ name: "regressions: hostile and odd documents", ignore: !URL_, sanit
       sizes.forEach((s) => assertEquals(s, [0, 0, 0]));
     });
 
+    await t.step("a document that differs only in its own styles is shown with them, not with the last document's", async () => {
+      for (const c of ["rgb(255, 0, 0)", "rgb(0, 0, 255)", ""]) {
+        await p.eval(`jw.load(${q((c && "``` =css\n.jw-page p { color: " + c + " }\n```\n\n") + "Text")})`);
+        await wait(150);
+        const got = await p.eval<string>(`getComputedStyle(document.querySelector(".ProseMirror p")).color`);
+        assert(c ? got === c : got !== "rgb(0, 0, 255)", `${c || "no styles"}: ${got}`);
+      }
+    });
+
     await t.step("a floating picture stands beside the text in the editor, as in the saved file", async () => {
       const pic = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>')}`;
       // [picture left, right, width] in px from the edges of the text column, 1 = it reaches below the text beside it

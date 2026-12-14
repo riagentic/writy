@@ -80,6 +80,8 @@ export const doc = {
   /** The file was changed by another program and is not shown: "changed" = unsaved edits here, "broken" = it cannot be read. */
   outside: signal<"" | "changed" | "broken">(""),
   meta: signal(""),
+  /** The document's own styles (the `=css` block). */
+  css: signal(""),
   /** First top-level heading: the {title} fallback, as in the saved file. */
   heading: signal(""),
   ready: signal(false),
@@ -193,6 +195,7 @@ export async function mount(el: HTMLElement): Promise<void> {
       v.updateState(v.state.apply(tr));
       if (tr.docChanged) changed();
       if (v.state.doc.attrs.meta !== doc.meta.peek()) doc.meta.set(v.state.doc.attrs.meta); // also after undo/redo of a page setting
+      if (v.state.doc.attrs.css !== doc.css.peek()) doc.css.set(v.state.doc.attrs.css);
       if (tr.docChanged) doc.heading.set(firstHeading(v.state.doc));
       if (tr.docChanged || tr.selectionSet) {
         const { from, to, empty } = v.state.selection;
@@ -293,6 +296,7 @@ function afterLoad() {
   doc.dirty.set(false);
   dropDraft();
   doc.meta.set(view.state.doc.attrs.meta);
+  doc.css.set(view.state.doc.attrs.css);
   doc.heading.set(firstHeading(view.state.doc));
   doc.active.set(activeOf(view.state));
   if (sourceOpen) syncSource();

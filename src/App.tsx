@@ -100,7 +100,7 @@ function Paper(): JSX.Element {
     const ro = new ResizeObserver(layout);
     onCleanup(() => ro.disconnect()); // here, not after the await: onCleanup only attaches during onMount
     mount(host.current!).then(() => (ro.observe(getView()!.dom), layout()));
-    onCleanup(effect(() => void (doc.meta.value, prefs.layout, prefs.zoom, layout())));
+    onCleanup(effect(() => void (doc.meta.value, doc.css.value, prefs.layout, prefs.zoom, layout())));
     const dbl = (e: MouseEvent) => {
       const paper = (e.target as Element).closest?.(".jw-paper.print") as HTMLElement | null;
       if (!paper) return;
@@ -153,10 +153,10 @@ function OutsideBar(): JSX.Element {
 }
 
 function ThemeStyle(): JSX.Element {
-  const meta = doc.meta.value;
+  const meta = doc.meta.value, own = doc.css.value;
   const v = getView();
   if (!doc.ready.value || !v) return <style id="jw-doc-css" />;
-  const css = themeCss(meta || String(v.state.doc.attrs.meta ?? ""), String(v.state.doc.attrs.css ?? ""));
+  const css = themeCss(meta || String(v.state.doc.attrs.meta ?? ""), own);
   return <style id="jw-doc-css">{css}</style>;
 }
 
