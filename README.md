@@ -32,19 +32,19 @@ Optional: `soffice` (.doc/.rtf import, .docx/.odt export) and `pdftohtml` from p
 
 ## Develop
 
-| Task             | Command                                                                      |
-| ---------------- | ---------------------------------------------------------------------------- |
-| Gates            | `deno task check && deno task lint && deno task test && deno fmt --check`    |
-| Rust core → WASM | `deno task core` · tests: `cd core && cargo test`                            |
-| End-to-end       | `am start --client=server-only`, then `JW_URL=<url> deno test -A tests/e2e/` |
-| Vendor bundle    | `deno task vendor` (ProseMirror / CodeMirror)                                |
+| Task             | Command                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Gates            | `deno task check && deno task lint && deno task test && deno fmt --check`                                                       |
+| Rust core → WASM | `deno task core` · tests: `cd core && cargo test`                                                                               |
+| End-to-end       | `XDG_DATA_HOME=<empty dir> am start --client=server-only`, then `XDG_DATA_HOME=<same dir> JW_URL=<url> deno test -A tests/e2e/` |
+| Vendor bundle    | `deno task vendor` (ProseMirror / CodeMirror)                                                                                   |
 
 ```
 core/         Rust → WASM: Djot, HTML render, file read/write, sheets, importers, MathML
 src/editor/   ProseMirror schema, Djot ⇄ editor, node views, commands, session (open/save)
 src/ui/       ribbon, backstage, status bar, panes, dialogs, slideshow, preview
 src/server/   file system: dialogs, atomic write, drafts, LibreOffice / poppler
-tests/        unit tests · e2e/ app + feature audit (116 steps, see AUDIT.md)
+tests/        unit tests · e2e/ app + feature audit (117 steps, see AUDIT.md)
 ```
 
 Plans and status: [IMPROVEMENTS.md](IMPROVEMENTS.md) · [AUDIT.md](AUDIT.md) · License: [MIT](LICENSE) · [third-party notices](THIRD_PARTY_NOTICES.md)

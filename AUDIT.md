@@ -4,7 +4,8 @@ Each feature is checked in the real app (headless browser against `am start --cl
 
 Status: ⬜ not audited · 🔧 broken/incomplete, being fixed · ✅ works, tested (test file in brackets)
 
-Run: `am start --client=server-only`, then `JW_URL=<url> deno test -A tests/e2e/` (app.test + audit.test + regress.test, 116 steps).
+Run: `XDG_DATA_HOME=<empty dir> am start --client=server-only`, then `XDG_DATA_HOME=<same dir> JW_URL=<url> deno test -A tests/e2e/` (app.test + audit.test +
+regress.test, 117 steps). The empty folder keeps your own recovery drafts out of the tests.
 
 ## 1. Pages & layout
 

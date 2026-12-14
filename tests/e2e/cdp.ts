@@ -17,6 +17,17 @@ export type Page = {
   close: () => Promise<void>;
 };
 
+// Writy keeps crash-recovery drafts in one folder for all its copies, and a test may answer the recovery question:
+// never run beside a person's unsaved work.
+if (Deno.env.get("JW_URL")) {
+  const dir = `${Deno.env.get("XDG_DATA_HOME") ?? `${Deno.env.get("HOME")}/.local/share`}/writy/drafts`;
+  let n = 0;
+  try {
+    n = [...Deno.readDirSync(dir)].length;
+  } catch { /* no drafts folder yet */ }
+  if (n) throw new Error(`${dir} holds unsaved work. Start the app and the tests with XDG_DATA_HOME=<an empty folder>.`);
+}
+
 export async function launch(url: string, opts: { width?: number; height?: number } = {}): Promise<Page> {
   const dir = await Deno.makeTempDir({ prefix: "jw-cdp-" });
   const proc = new Deno.Command("chromium", {
