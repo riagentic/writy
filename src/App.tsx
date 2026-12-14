@@ -3,7 +3,7 @@ import type { JSX } from "aio";
 import { effect, onCleanup, onGlobalKey, onMount, useRef } from "aio/air";
 import { prefs } from "./cell/prefs.ts";
 import { pasteFormat, stepSize } from "./editor/commands.ts";
-import { beforeLeave, doc, docTitle, getView, metaGet, mount, newDoc, open, preparePrint, print, save } from "./editor/session.ts";
+import { beforeLeave, doc, docTitle, getView, keepMine, metaGet, mount, newDoc, open, preparePrint, print, save, takeOutside } from "./editor/session.ts";
 import { setZoom as setNodeZoom } from "./editor/store.ts";
 import { docCss } from "./core/index.ts";
 import Ribbon from "./ui/Ribbon.tsx";
@@ -137,6 +137,21 @@ function Paper(): JSX.Element {
   );
 }
 
+/** The open file was changed by another program and the page does not show that version. */
+function OutsideBar(): JSX.Element {
+  return (
+    <div class="jw-findbar jw-outside" role="alert">
+      {doc.outside.value === "broken" ? <span>This file was changed outside Writy and can't be read now. You see the last good version.</span> : (
+        <>
+          <span>This file was changed outside Writy. Reload drops your unsaved edits.</span>
+          <button type="button" title="Show the version on disk; your unsaved edits are dropped" onClick={takeOutside}>Reload</button>
+          <button type="button" title="Keep editing; the next save replaces the version on disk" onClick={keepMine}>Keep mine</button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ThemeStyle(): JSX.Element {
   const meta = doc.meta.value;
   const v = getView();
@@ -225,6 +240,7 @@ export default function App(): JSX.Element {
     <div class="jw-app">
       <ThemeStyle />
       <Ribbon />
+      {doc.outside.value ? <OutsideBar /> : null}
       {findMode.value ? <FindBar /> : null}
       <main class="jw-main">
         {prefs.nav ? <NavPane /> : null}

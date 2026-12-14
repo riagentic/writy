@@ -77,6 +77,8 @@ export const doc = {
   active: signal<Active>(NO_ACTIVE),
   source: signal(""),
   stale: signal(false),
+  /** The file was changed by another program and is not shown: "changed" = unsaved edits here, "broken" = it cannot be read. */
+  outside: signal<"" | "changed" | "broken">(""),
   meta: signal(""),
   /** First top-level heading: the {title} fallback, as in the saved file. */
   heading: signal(""),
@@ -108,16 +110,19 @@ let rev = 0;
 let gen = 0;
 /** The newest open request; an older one that finishes later is dropped. */
 let openJob = 0;
+/** The file this document was last read from or written to, and the version (stamp) it had then. */
+let disk = { path: "", stamp: "" };
+const stampFor = (path: string): string => disk.path === path ? disk.stamp : "";
 /** Drafts untouched this long belong to a closed/crashed window. */
 const ORPHAN_MS = 3 * 60_000;
 
 function saveDraft() {
   if (!view || !doc.dirty.peek()) return;
   const [path, name] = [doc.path.peek(), doc.name.peek()];
-  if (drafted === view.state.doc) return queueDraft(() => api.draftTouch(draftId, path, name));
-  const x = currentX(), html = core.fileBuild(x, usedAtts(x)), at = (drafted = view.state.doc);
+  if (drafted === view.state.doc) return queueDraft(() => api.draftTouch(draftId, path, name, stampFor(path)));
+  const x = currentX(), html = core.fileBuild(x, usedAtts(x)), stamp = stampFor(path), at = (drafted = view.state.doc);
   hasDraft = true;
-  queueDraft(() => io.draftSave(draftId, path, name, html).catch((e) => (drafted === at && (drafted = null), Promise.reject(e))));
+  queueDraft(() => io.draftSave(draftId, path, name, stamp, html).catch((e) => (drafted === at && (drafted = null), Promise.reject(e))));
 }
 
 function dropDraft() {
@@ -142,8 +147,9 @@ async function recover() {
       const o = core.fileRead(await io.draftRead(d.id));
       if (!o.native) throw new Error("the recovery file is damaged.");
       const x = core.djotParse(o.src);
+      const stamp = d.stamp || (d.path && await api.stamp(d.path));
       if (!(await confirmDiscard())) return;
-      load(x, o.atts, d.path, d.name);
+      load(x, o.atts, d.path, d.name, false, stamp);
     } catch (e) {
       toast(`Could not restore "${d.name}": ${friendly(e)}`, "error");
       continue;
@@ -205,6 +211,7 @@ export async function mount(el: HTMLElement): Promise<void> {
   afterLoad();
   setInterval(saveDraft, ORPHAN_MS / 3); // heartbeat: a live window's draft never looks orphaned
   recover();
+  follow();
 }
 
 let statsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -291,7 +298,7 @@ function afterLoad() {
   if (sourceOpen) syncSource();
 }
 
-export function load(x: X, atts: Att[], path: string, name: string, stale = false): void {
+export function load(x: X, atts: Att[], path: string, name: string, stale = false, stamp = ""): void {
   const next = makeState(toPM(x)); // first: a document that cannot be shown leaves the open one as it is
   gen++;
   openJob++;
@@ -300,9 +307,100 @@ export function load(x: X, atts: Att[], path: string, name: string, stale = fals
   doc.path.set(path);
   doc.name.set(name);
   doc.stale.set(stale);
+  onDisk(path, stamp);
   afterLoad();
   sourcePane?.reset();
 }
+
+// ── the open file, changed by another program ──
+
+const LOOK_MS = 1000, SETTLE_MS = 200;
+/** The last changed version met: it is used only once it stays the same for SETTLE_MS (its writer is done). */
+let met = "";
+/** Saves under way, from the click to the last answer: the document must not be swapped under them. */
+let saving = 0;
+
+/** This document is now the version `stamp` of the file `path`. */
+function onDisk(path: string, stamp: string) {
+  disk = { path, stamp };
+  met = "";
+  doc.outside.set("");
+}
+
+/** Look at the open file again and again (a look is one `stat`), for as long as the window lives. */
+async function follow() {
+  const wait = await look().catch(() => LOOK_MS); // an unreachable disk: try again
+  setTimeout(follow, wait);
+}
+
+/** One look: show the file's new version, or say that there is one. Returns when to look next. */
+async function look(): Promise<number> {
+  const d = disk;
+  if (!d.path || d.path !== doc.path.peek() || saving) return LOOK_MS;
+  const now = await api.stamp(d.path);
+  if (d !== disk || saving || !now || now === d.stamp) return LOOK_MS;
+  if (now !== met) return (met = now, SETTLE_MS);
+  sourcePane?.flush();
+  if (doc.dirty.peek()) doc.outside.set(broken === now ? "broken" : "changed");
+  else if (broken !== now) await reload(now);
+  return LOOK_MS;
+}
+
+/** The version that could not be read (no need to read it again). */
+let broken = "";
+
+/** Something half done in the page that a swap would drop: an open dialog, a cell or label being typed, an IME word. */
+const midway = (): boolean => {
+  const a = document.activeElement;
+  return !!view?.composing || !!document.querySelector(".jw-modal-back > :not(.jw-settings)") ||
+    (!!a && a !== view?.dom && !!view?.dom.contains(a) && a.matches("input, textarea, [contenteditable='plaintext-only']"));
+};
+
+/** Show the version `now` of the open file, at the same place on the page. `force`: the person gave up their own edits. */
+async function reload(now: string, force = false): Promise<void> {
+  const d = disk, at = rev;
+  const text = await io.readText(d.path).catch((e) => {
+    if (e instanceof TypeError) return ""; // not text (any more)
+    throw e;
+  });
+  if (await api.stamp(d.path) !== now) return; // written again meanwhile: the next look sees it
+  sourcePane?.flush();
+  if (!view || d !== disk || rev !== at || saving || (!force && (doc.dirty.peek() || midway()))) return;
+  let x: X, o: core.Opened;
+  try {
+    o = core.fileRead(text);
+    if (!o.native || !/<\/html>\s*$/i.test(text)) throw new Error("not a whole Writy file");
+    x = core.djotParse(o.src);
+  } catch {
+    broken = now;
+    doc.outside.set("broken");
+    return;
+  }
+  if (!force && fileHtml() === text) return onDisk(d.path, now); // only its date changed: keep the undo history
+  const canvas = document.querySelector<HTMLElement>(".jw-canvas");
+  const top = canvas?.scrollTop ?? 0, caret = view.state.selection.from, job = openJob;
+  load(x, o.atts, d.path, doc.name.peek(), o.stale, now);
+  openJob = job; // the same document: a file being opened right now still comes next
+  const s = view.state;
+  view.dispatch(s.tr.setSelection(state.Selection.near(s.doc.resolve(Math.min(caret, s.doc.content.size)))));
+  const back = () => canvas && (canvas.scrollTop = top);
+  back();
+  requestAnimationFrame(() => requestAnimationFrame(back)); // the pages are laid out again in the next frame
+  toast("Updated: the file was changed outside Writy.");
+}
+
+/** The bar's Reload: drop the edits made here and show the file. */
+export async function takeOutside(): Promise<void> {
+  try {
+    const now = await api.stamp(disk.path);
+    if (now) await reload(now, true);
+  } catch (e) {
+    toast(`Could not reload: ${friendly(e)}`, "error");
+  }
+}
+
+/** The bar's Keep mine: the next save replaces the version the person was told about (a newer one is asked about again). */
+export const keepMine = (): void => onDisk(disk.path, met || disk.stamp);
 
 /** New document, blank or from template source (Djot). */
 export async function newDoc(src = ""): Promise<void> {
@@ -365,7 +463,8 @@ export async function open(path?: string): Promise<void> {
   const p = path ?? (await pick("open"));
   if (!p) return;
   const job = ++openJob;
-  if (!(await api.exists(p))) {
+  const stamp = await api.stamp(p).catch(() => "?"); // before reading: a change from here on is seen. "?" = reading says what is wrong
+  if (!stamp) {
     const r = await choose("File not found", `“${baseName(p)}” was moved, renamed or deleted.\n${p}`, [
       { label: "Remove from recent", value: "forget" },
       { label: "OK", value: "ok", primary: true },
@@ -495,7 +594,7 @@ export async function open(path?: string): Promise<void> {
       sourcePane?.flush();
       if (rev !== at && !(await confirmDiscard())) return; // edited while this file was being read
       if (job !== openJob) return; // another document was opened meanwhile
-      load(x, atts, savePath, savePath ? keepName : keepName.replace(/\.[^.]+$/, ".html"), stale);
+      load(x, atts, savePath, savePath ? keepName : keepName.replace(/\.[^.]+$/, ".html"), stale, savePath && stamp);
       if (!savePath) {
         doc.dirty.set(true);
         toast(`Imported ${keepName} — Save to create a Writy .html file.`);
@@ -548,6 +647,15 @@ let waiting: { p: Promise<boolean>; g: number } | null = null;
 let choosing = false;
 /** Save (as). Writes run one after another; plain saves still waiting for their turn share one write. */
 export async function save(as = false): Promise<boolean> {
+  saving++;
+  try {
+    return await saveNow(as);
+  } finally {
+    saving--;
+  }
+}
+
+async function saveNow(as: boolean): Promise<boolean> {
   if (!view) return false;
   const g = gen;
   let to = "";
@@ -563,32 +671,53 @@ export async function save(as = false): Promise<boolean> {
     }
     if (!to) return false;
   } else if (waiting?.g === g) return await waiting.p;
-  const p: Promise<boolean> = saves.then(() => {
+  const w = saves.then(() => {
     if (waiting?.p === p) waiting = null;
     return write(to, g);
   });
-  saves = p.catch(() => {});
+  saves = w.catch(() => {});
+  const p: Promise<boolean> = w.then((r) => r ?? newerOnDisk(g)); // asks after its turn: the answer may save again
   if (!to) waiting = { p, g };
   return await p;
 }
 
-/** Write the document loaded as `g` (never another one opened in the meantime) to `to`, or to its own file. */
-async function write(to: string, g: number): Promise<boolean> {
+let question: Promise<boolean> | null = null;
+/** Save met a version of the file that this document does not have: never replace it without asking (once, also when Ctrl+S is held). */
+const newerOnDisk = (g: number): Promise<boolean> => question ??= askNewer(g).finally(() => (question = null));
+
+async function askNewer(g: number): Promise<boolean> {
+  if (g !== gen) return false;
+  if (!doc.dirty.peek() && doc.outside.peek() !== "broken") return false; // nothing of ours to save: the next look shows the new version
+  const r = await choose("File changed outside Writy", `Another program changed “${doc.name.peek()}” after you opened it. Saving now replaces that version.`, [
+    { label: "Replace it", value: "mine" },
+    { label: "Save as…", value: "as", primary: true },
+    { label: "Cancel", value: "no" },
+  ]);
+  if (g !== gen || (r !== "mine" && r !== "as")) return false;
+  if (r === "as") return await save(true);
+  onDisk(disk.path, ""); // no version to expect
+  return await save();
+}
+
+/** Write the document loaded as `g` (never another one opened in the meantime) to `to`, or to its own file. null = that file
+ *  was changed outside, nothing written. */
+async function write(to: string, g: number): Promise<boolean | null> {
   const path = to || doc.path.peek();
   if (g !== gen || !path) return false;
   try {
     let at = 0;
     const r = await busy(`Saving ${baseName(path)}…`, async () => {
-      if (g !== gen) return null;
+      if (g !== gen) return false;
       sourcePane?.flush();
       const x = currentX();
       at = rev;
-      return await io.write(path, core.fileBuild(x, usedAtts(x)));
+      return await io.write(path, core.fileBuild(x, usedAtts(x)), to ? "" : stampFor(path));
     });
-    if (!r) return false;
+    if (!r) return r;
     if (g !== gen) return (prefs.addRecent(r.path, r.name, Date.now()), true); // written, but another document is open now
     doc.path.set(r.path);
     doc.name.set(r.name);
+    onDisk(r.path, r.stamp);
     if (rev === at) (doc.dirty.set(false), dropDraft()); // edits made while writing stay unsaved (and drafted)
     doc.stale.set(false);
     prefs.addRecent(r.path, r.name, Date.now());

@@ -66,11 +66,14 @@ export const io = {
     const r = await call("/io/file", dir ? { path, dir } : { path });
     return { name: base(path), mime: r.headers.get("content-type") ?? "application/octet-stream", b64: await b64Of(await r.blob()) };
   },
-  write: (path: string, text: string) => call("/io/file", { path }, { method: "PUT", body: text }).then(ok),
+  /** null = not written: the file on disk is no longer the version `expect` (its stamp). */
+  write: (path: string, text: string, expect = "") =>
+    call("/io/file", { path, expect }, { method: "PUT", body: text }).then((r) => r.json() as Promise<{ path: string; name: string; stamp: string } | null>),
   /** DOC/RTF/WPS/… → DOCX bytes (LibreOffice). */
   toDocx: async (path: string) => bytes(await call("/io/docx", { path })),
   pdfXml: (path: string) => call("/io/pdf", { path }).then((r) => r.json() as Promise<{ xml: string; images: Record<string, string> }>),
   convertTo: (html: string, path: string, fmt: "docx" | "odt") => call("/io/convert", { path, fmt }, { method: "PUT", body: html }).then(ok),
-  draftSave: (id: string, path: string, name: string, html: string) => call("/io/draft", { id, path, name }, { method: "PUT", body: html }),
+  draftSave: (id: string, path: string, name: string, stamp: string, html: string) =>
+    call("/io/draft", { id, path, name, stamp }, { method: "PUT", body: html }),
   draftRead: (id: string) => call("/io/draft", { id }).then((r) => r.text()),
 };

@@ -16,6 +16,7 @@ inside it carries its own editable [Djot](https://djot.net) source and pictures.
 - **Open:** `.html`, `.dj`, `.md`, `.txt`, `.docx`, `.odt`, `.pdf`, `.csv`, `.xlsx`, `.ods`, `.doc` / `.rtf` (LibreOffice)
 - **Save:** `.html` (native), `.dj`, `.md`, `.docx`, `.odt`, `.csv`; PDF through Print; Browser preview (Ctrl+F2)
 - **Safe:** atomic saves, autosave with crash recovery
+- **Live:** the open file changed by another program shows by itself; unsaved edits are never replaced, and Save never overwrites a newer version unasked
 - **Clear split:** the **Document** tab is saved in the file (how it looks everywhere); the **UI** tab is only this app (theme, view, zoom)
 
 ## Run
@@ -44,7 +45,7 @@ core/         Rust → WASM: Djot, HTML render, file read/write, sheets, importe
 src/editor/   ProseMirror schema, Djot ⇄ editor, node views, commands, session (open/save)
 src/ui/       ribbon, backstage, status bar, panes, dialogs, slideshow, preview
 src/server/   file system: dialogs, atomic write, drafts, LibreOffice / poppler
-tests/        unit tests · e2e/ app + feature audit (117 steps, see AUDIT.md)
+tests/        unit tests · e2e/ app + feature audit (127 steps, see AUDIT.md)
 ```
 
 Plans and status: [IMPROVEMENTS.md](IMPROVEMENTS.md) · [AUDIT.md](AUDIT.md) · License: [MIT](LICENSE) · [third-party notices](THIRD_PARTY_NOTICES.md)

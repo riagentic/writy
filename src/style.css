@@ -1400,6 +1400,14 @@ textarea.jw-cell-edit {
 .jw-findbar button:hover {
   border-color: var(--ui-line);
 }
+.jw-outside {
+  background: #fff3cd;
+  color: #664d03;
+}
+.jw-outside button {
+  color: inherit;
+  border-color: currentColor;
+}
 .jw-find-opt {
   display: inline-flex;
   align-items: center;

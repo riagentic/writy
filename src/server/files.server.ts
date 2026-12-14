@@ -32,8 +32,16 @@ function b64(u8: Uint8Array): string {
   return btoa(s);
 }
 
-/** Replace `path` atomically: never a half-written document. */
-async function writeAtomic(path: string, body: ReadableStream<Uint8Array> | string): Promise<void> {
+/** Which version of a file is on disk: a new value whenever it is written or replaced, "" when there is no such file. */
+const stampOf = (path: string): Promise<string> =>
+  Deno.stat(path).then((s) => `${s.mtime?.getTime() ?? 0}-${s.size}-${s.ino ?? 0}`, (e) => {
+    if (e instanceof Deno.errors.NotFound) return "";
+    throw e;
+  });
+
+/** Replace `path` atomically: never a half-written document. Returns its new stamp; null = nothing written, because the
+ *  file is no longer the version `expect` (a deleted file is simply written again). */
+async function writeAtomic(path: string, body: ReadableStream<Uint8Array> | string, expect = ""): Promise<string | null> {
   const real = await Deno.realPath(path).catch(() => path); // a symlink stays one: write the file it points to
   const mode = (await Deno.stat(real).catch(() => null))?.mode;
   const tmp = `${real}.${crypto.randomUUID().slice(0, 8)}.jw-tmp`; // own name: two writes never share one
@@ -41,7 +49,11 @@ async function writeAtomic(path: string, body: ReadableStream<Uint8Array> | stri
     if (typeof body === "string") await Deno.writeTextFile(tmp, body);
     else await Deno.writeFile(tmp, body);
     if (mode != null) await Deno.chmod(tmp, mode & 0o777).catch(() => {});
+    const now = expect && await stampOf(real);
+    if (now && now !== expect) return (await Deno.remove(tmp), null);
+    const stamp = await stampOf(tmp); // a rename keeps it
     await Deno.rename(tmp, real);
+    return stamp;
   } catch (e) {
     await Deno.remove(tmp).catch(() => {});
     throw e;
@@ -54,7 +66,8 @@ const safeId = (id: string) => {
   if (!/^[a-z0-9-]{1,64}$/.test(id)) throw new Error("bad draft id");
   return id;
 };
-export type Draft = { id: string; path: string; name: string; time: number };
+/** `stamp`: the version of `path` the unsaved work started from. */
+export type Draft = { id: string; path: string; name: string; time: number; stamp?: string };
 
 /** A conversion that hangs must not block the ones after it. */
 const OFFICE_MS = 5 * 60_000;
@@ -143,6 +156,7 @@ export const files = serverFns("files", {
       return false;
     }
   },
+  stamp: stampOf,
   // ── crash recovery: one draft per editing session ──
   draftList: async (): Promise<Draft[]> => {
     const out: Draft[] = [];
@@ -160,7 +174,7 @@ export const files = serverFns("files", {
     return out.sort((a, b) => b.time - a.time);
   },
   /** Heartbeat for an unchanged draft: refresh its time without resending the document. */
-  draftTouch: (id: string, path: string, name: string) => draftMeta({ id, path, name, time: Date.now() }),
+  draftTouch: (id: string, path: string, name: string, stamp: string) => draftMeta({ id, path, name, stamp, time: Date.now() }),
   draftDrop: async (id: string) => {
     for (const x of [".html", ".json"]) await Deno.remove(`${draftDir()}/${safeId(id)}${x}`).catch(() => {});
   },
@@ -219,7 +233,7 @@ async function sendFile(path: string): Promise<Response> {
 const json = (v: unknown) => Response.json(v);
 
 export const routes: Record<string, RawRouteHandler> = {
-  /** GET: a file's bytes (`dir` resolves a relative `path`). PUT: replace it with the body. */
+  /** GET: a file's bytes (`dir` resolves a relative `path`). PUT: replace it with the body, unless it is not the version `expect` any more. */
   "/io/file": io({
     GET: (q) => {
       const path = need(q, "path"), dir = q.get("dir");
@@ -227,8 +241,8 @@ export const routes: Record<string, RawRouteHandler> = {
     },
     PUT: async (q, req) => {
       const path = need(q, "path");
-      await writeAtomic(path, req.body ?? "");
-      return json({ path, name: base(path) });
+      const stamp = await writeAtomic(path, req.body ?? "", q.get("expect") ?? "");
+      return json(stamp === null ? null : { path, name: base(path), stamp });
     },
   }),
   "/io/docx": io({ GET: async (q) => new Response(await toDocx(need(q, "path"))) }),
@@ -241,7 +255,7 @@ export const routes: Record<string, RawRouteHandler> = {
       const id = safeId(need(q, "id"));
       await Deno.mkdir(draftDir(), { recursive: true });
       await writeAtomic(`${draftDir()}/${id}.html`, req.body ?? "");
-      await draftMeta({ id, path: q.get("path") ?? "", name: q.get("name") ?? "", time: Date.now() });
+      await draftMeta({ id, path: q.get("path") ?? "", name: q.get("name") ?? "", stamp: q.get("stamp") ?? "", time: Date.now() });
       return json({ ok: true });
     },
   }),
