@@ -170,7 +170,7 @@ Deno.test({ name: "sheets in daily use", ignore: !URL_, sanitizeResources: false
       await p.key("End", CTRL | SHIFT);
       const t0 = Date.now();
       await p.click(btn("Bold"));
-      assertEquals(await p.eval<string>(`${td(4000, 1)}.style.fontWeight`), "700");
+      assertEquals(await p.eval<string>(`${td(4990, 1)}.style.fontWeight`), "700");
       assert(Date.now() - t0 < 3000, `bold took ${Date.now() - t0} ms`);
       assertStringIncludes((await src(p)).slice(0, 100), "cells=");
       await p.eval(
@@ -182,6 +182,56 @@ Deno.test({ name: "sheets in daily use", ignore: !URL_, sanitizeResources: false
       await wait(500);
       const slow = await p.eval<number[]>("__lt");
       assert(Math.max(0, ...slow) < 200, `long tasks: ${slow}`);
+    });
+
+    await t.step("a sheet of 20,000 rows: only the rows in view are drawn; scrolling, jumping, editing and Find reach all", async () => {
+      const N = 20000;
+      const rows = Array.from({ length: N }, (_, i) => `| ${i + 1} | name${i + 1} |`).join("\n");
+      await p.eval(`(jw.load(${JSON.stringify("{#Big}\n``` =sheet\n| n | name |\n|---|---|\n" + rows + "\n```\n")}), 1)`);
+      await wait(800);
+      const drawn = () =>
+        p.eval<string>(
+          `(() => { const r = [...document.querySelectorAll(".jw-sheet-grid th[data-r]")]; return r.length + ":" + r[0].textContent + "-" + r.at(-1).textContent; })()`,
+        );
+      const inView = (text: string) =>
+        p.eval<boolean>(
+          `(() => { const b = document.querySelector(".jw-sheet-scroll").getBoundingClientRect(), td = [...document.querySelectorAll(".jw-sheet-grid td[data-r]")].find((x) => x.textContent === ${
+            JSON.stringify(text)
+          });
+          const r = td?.getBoundingClientRect(); return !!r && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; })()`,
+        );
+      assertEquals(await drawn(), "160:1-160");
+      await p.eval(`document.querySelector(".jw-sheet-scroll").scrollTop = 1e9`);
+      await wait(200);
+      assert(await inView(`name${N}`), "scrolled to the end: " + await drawn());
+      await p.eval(`document.querySelector(".jw-sheet-scroll").scrollTop = 0`);
+      await wait(200);
+      await p.click('.jw-sheet-grid td[data-r="1"][data-c="0"]');
+      await p.key("End", 2);
+      await wait(200);
+      assert(await inView(`name${N}`), "Ctrl+End");
+      await p.press("last");
+      const t0 = performance.now();
+      await p.key("Enter", 8);
+      await p.eval(`new Promise((r) => requestAnimationFrame(() => setTimeout(r)))`);
+      const ms = performance.now() - t0;
+      assert(ms < 1500, `one edit took ${ms} ms`);
+      assertEquals(
+        await p.eval<string>(
+          `(() => { let x; jw.view().state.doc.descendants((n) => { if (n.type.name === "sheet") x = n.attrs.rows[${N}][1]; }); return x; })()`,
+        ),
+        "last",
+      );
+      await p.key("Home", 2);
+      await wait(200);
+      assert(await inView("name1"), "Ctrl+Home");
+      await p.key("f", 2);
+      await p.type("name12345");
+      await wait(400);
+      await p.key("Enter");
+      await wait(400);
+      assert(await inView("name12345"), "Find: " + await drawn());
+      await p.key("Escape");
     });
   } finally {
     await p.close();

@@ -5,6 +5,7 @@ export const code_langs: (a: number) => void;
 export const djot_parse: (a: number, b: number, c: number) => void;
 export const djot_write: (a: number, b: number, c: number) => void;
 export const doc_css: (a: number, b: number, c: number) => void;
+export const docx_export: (a: number, b: number, c: number, d: number, e: number) => void;
 export const docx_import: (a: number, b: number, c: number) => void;
 export const file_build: (a: number, b: number, c: number, d: number, e: number) => void;
 export const file_read: (a: number, b: number, c: number) => void;

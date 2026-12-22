@@ -993,6 +993,11 @@ figure.jw-div > p:last-child:not(:only-child):not(:has(img)) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.jw-sheet-grid td.jw-sheet-space {
+  padding: 0 !important;
+  border: 0 !important;
+  cursor: default;
+}
 .jw-sheet-grid td.head {
   font-weight: 700;
   background: color-mix(in srgb, var(--code) 60%, transparent);

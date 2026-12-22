@@ -37,6 +37,13 @@ export const FORMATS: [label: string, code: string][] = [
   ["Date 20.10.2026", "dd.mm.yyyy"],
 ];
 
+/** A sheet with more rows than LONG has only DRAWN of them on the page at a time. */
+const LONG = 400, DRAWN = 160;
+const around = (mid: number, h: number) => {
+  const from = Math.max(0, Math.min(h - DRAWN, Math.round(mid - DRAWN / 2)));
+  return { from, to: from + DRAWN };
+};
+
 const ERRORS: Record<string, string> = {
   "#DIV/0!": "Division by zero",
   "#REF!": "Points at a cell that was deleted or does not exist",
@@ -205,6 +212,7 @@ export class SheetView implements V.NodeView {
     this.grid.oncut = (e) => this.copy(e, true);
     this.grid.onpaste = (e) => this.paste(e);
     scroll.append(this.grid);
+    scroll.addEventListener("scroll", () => this.follow(), { passive: true });
     this.dom.append(fbar, scroll);
     addEventListener("mouseup", this.up);
     ownMenu(this.grid, (e) => this.menu(e));
@@ -313,6 +321,7 @@ export class SheetView implements V.NodeView {
     this.focus = q;
     if (!extend) this.anchor = q;
     this.grid.focus({ preventScroll: true }); // first: the formula bar follows the cursor only while it has no focus
+    this.bring(q.r);
     this.paint();
     this.grid.querySelector(".sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
@@ -627,6 +636,11 @@ export class SheetView implements V.NodeView {
     for (const td of this.grid.querySelectorAll<HTMLElement>(`td[data-c="${c}"]`)) {
       range.selectNodeContents(td);
       most = Math.max(most, range.getBoundingClientRect().width / z);
+    }
+    const pen = this.long() ? document.createElement("canvas").getContext("2d") : null; // the rows that are not drawn
+    if (pen) {
+      pen.font = getComputedStyle(this.td({ r: this.span.from, c })!).font;
+      for (const row of calcResult().values[this.node.attrs.id] ?? []) most = Math.max(most, pen.measureText(row[c] ?? "").width);
     }
     this.setWidth(c, Math.min(600, Math.max(36, Math.ceil(most) + 16)));
   }
@@ -957,6 +971,34 @@ export class SheetView implements V.NodeView {
   private td(p: Pos) {
     return this.grid.querySelector(`td[data-r="${p.r}"][data-c="${p.c}"]`) as HTMLElement | null;
   }
+  /** The rows drawn: all, or in a long sheet those around the part in view (a page of 20,000 rows takes seconds per edit). */
+  private span = { from: 0, to: 0 };
+  private rowH = 25;
+  private long(): boolean {
+    return this.size().h > LONG;
+  }
+  /** The drawn row `r` (-1 = the column letters). */
+  private tr(r: number): HTMLTableRowElement | undefined {
+    const { from, to } = this.span;
+    return r < 0 ? this.grid.rows[0] : r >= from && r < to ? this.grid.rows[r - from + (this.long() ? 2 : 1)] : undefined;
+  }
+  /** Draw the rows around the scroll position when it leaves the drawn ones. */
+  private follow(): void {
+    if (this.editing || !this.long()) return;
+    const box = this.grid.parentElement!, { h } = this.size(), { from, to } = this.span;
+    const a = Math.floor(box.scrollTop / this.rowH), b = Math.min(h, a + Math.ceil(box.clientHeight / this.rowH) + 1);
+    if ((a >= from && b <= to) || !box.clientHeight) return;
+    this.span = around((a + b) / 2, h);
+    this.render();
+  }
+  /** Make sure row `r` is drawn, scrolled near the middle when it was not. */
+  private bring(r: number): void {
+    if (this.tr(r) || this.editing) return;
+    this.span = around(r, this.size().h);
+    this.render();
+    const box = this.grid.parentElement!;
+    box.scrollTop = r * this.rowH - box.clientHeight / 2;
+  }
   private render() {
     if (this.editing) return;
     const rows = this.node.attrs.rows as string[][];
@@ -971,7 +1013,11 @@ export class SheetView implements V.NodeView {
     const styles = parseStyles(this.a().cells ?? "");
     const t = this.grid;
     // rebuild the frame only when the grid's shape changes; cells are patched in place, so an edit touches only what changed
-    const shape = `${h}x${w}|${[...widths]}`;
+    const long = this.long();
+    if (!long) this.span = { from: 0, to: h };
+    else if (this.span.to > h || this.span.to - this.span.from < DRAWN) this.span = around(this.span.from + DRAWN / 2, h);
+    const { from, to } = this.span;
+    const shape = `${h}x${w}|${[...widths]}|${from}`;
     if (t.dataset.shape !== shape) {
       t.dataset.shape = shape;
       t.textContent = "";
@@ -997,7 +1043,15 @@ export class SheetView implements V.NodeView {
         th.append(grip);
         hr.append(th);
       }
-      for (let r = 0; r < h; r++) {
+      const space = (n: number) => { // stands for n rows that are not drawn
+        const td = t.insertRow().insertCell();
+        td.className = "jw-sheet-space";
+        td.dataset.n = String(n);
+        td.colSpan = w + 1;
+        td.style.height = `${n * this.rowH}px`;
+      };
+      if (long) space(from);
+      for (let r = from; r < to; r++) {
         const tr = t.insertRow();
         const th = el("th", "", String(r + 1));
         th.dataset.r = String(r);
@@ -1009,10 +1063,11 @@ export class SheetView implements V.NodeView {
           tr.append(td);
         }
       }
+      if (long) space(h - to);
     }
     const found = new Map(this.hits.cells.map((x) => [`${x.r},${x.c}`, x.r === this.hits.cur?.r && x.c === this.hits.cur?.c]));
-    rows.forEach((row, r) => {
-      const tr = t.rows[r + 1];
+    for (let r = from; r < to; r++) {
+      const row = rows[r], tr = this.tr(r)!;
       for (let c = 0; c < w; c++) {
         const src = row[c] ?? "";
         const shown = vals[r]?.[c] ?? src;
@@ -1031,8 +1086,18 @@ export class SheetView implements V.NodeView {
         td.style.cssText = css;
         td.title = title;
       }
-    });
+    }
+    if (long) this.measure();
     this.paint();
+  }
+
+  /** The real height of a row, for the ones not drawn. */
+  private measure(): void {
+    const { from, to } = this.span, a = this.tr(from)!, b = this.tr(to - 1)!;
+    const each = (b.offsetTop - a.offsetTop) / (to - from - 1);
+    if (!each || Math.abs(each - this.rowH) < 0.01) return;
+    this.rowH = each;
+    for (const td of this.grid.querySelectorAll<HTMLElement>(".jw-sheet-space")) td.style.height = `${+td.dataset.n! * each}px`;
   }
 
   /** Everything that follows the cell cursor. A move repaints only this, not the whole grid (1000-row sheets stay instant). */
@@ -1045,7 +1110,7 @@ export class SheetView implements V.NodeView {
     const t = this.grid;
     for (const x of t.querySelectorAll(".in, .sel, .fill-pre, th.on")) x.classList.remove("in", "sel", "fill-pre", "on");
     t.querySelector(".jw-fill-handle")?.remove();
-    const cell = (r: number, c: number) => t.rows[r + 1]?.cells[c + 1];
+    const cell = (r: number, c: number) => this.tr(r)?.cells[c + 1];
     for (let c = R.c0; c <= R.c1; c++) cell(-1, c)?.classList.add("on");
     for (let r = R.r0; r <= R.r1; r++) {
       cell(r, -1)?.classList.add("on");
@@ -1090,7 +1155,10 @@ export class SheetView implements V.NodeView {
     if (moved && !this.editing) {
       // Find ▸ Next landed in this sheet: put the cell cursor on the match
       this.focus = this.anchor = hits.cur!;
-      requestAnimationFrame(() => this.grid.querySelector(".sel")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+      requestAnimationFrame(() => {
+        this.bring(this.focus.r);
+        this.grid.querySelector(".sel")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      });
     }
     this.grid.setAttribute("aria-label", `Sheet ${node.attrs.id}`);
     const name = this.dom.querySelector<HTMLInputElement>(".jw-sheet-name");

@@ -22,6 +22,11 @@ export function djot_write(ast: string): string;
 export function doc_css(ast: string): string;
 
 /**
+ * Document tree + attachments → DOCX bytes.
+ */
+export function docx_export(ast: string, attachments: string): Uint8Array;
+
+/**
  * DOCX bytes → { doc, atts }.
  */
 export function docx_import(bytes: Uint8Array): string;
@@ -93,30 +98,31 @@ export function sheets_eval(sheets: string): string;
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
-  readonly memory: WebAssembly.Memory;
-  readonly code_langs: (a: number) => void;
-  readonly djot_parse: (a: number, b: number, c: number) => void;
-  readonly djot_write: (a: number, b: number, c: number) => void;
-  readonly doc_css: (a: number, b: number, c: number) => void;
-  readonly docx_import: (a: number, b: number, c: number) => void;
-  readonly file_build: (a: number, b: number, c: number, d: number, e: number) => void;
-  readonly file_read: (a: number, b: number, c: number) => void;
-  readonly grid_format: (a: number, b: number, c: number, d: number) => void;
-  readonly grid_parse: (a: number, b: number, c: number) => void;
-  readonly highlight: (a: number, b: number, c: number, d: number, e: number) => void;
-  readonly html_import: (a: number, b: number, c: number) => void;
-  readonly math_html: (a: number, b: number, c: number, d: number) => void;
-  readonly md_export: (a: number, b: number, c: number) => void;
-  readonly md_import: (a: number, b: number, c: number) => void;
-  readonly odt_import: (a: number, b: number, c: number) => void;
-  readonly pdf_import: (a: number, b: number, c: number, d: number, e: number) => void;
-  readonly render_html: (a: number, b: number, c: number, d: number, e: number) => void;
-  readonly set_timezone: (a: number, b: number) => void;
-  readonly sheets_eval: (a: number, b: number, c: number) => void;
-  readonly __wbindgen_export: (a: number, b: number) => number;
-  readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
-  readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
-  readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
+    readonly memory: WebAssembly.Memory;
+    readonly code_langs: (a: number) => void;
+    readonly djot_parse: (a: number, b: number, c: number) => void;
+    readonly djot_write: (a: number, b: number, c: number) => void;
+    readonly doc_css: (a: number, b: number, c: number) => void;
+    readonly docx_export: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly docx_import: (a: number, b: number, c: number) => void;
+    readonly file_build: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly file_read: (a: number, b: number, c: number) => void;
+    readonly grid_format: (a: number, b: number, c: number, d: number) => void;
+    readonly grid_parse: (a: number, b: number, c: number) => void;
+    readonly highlight: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly html_import: (a: number, b: number, c: number) => void;
+    readonly math_html: (a: number, b: number, c: number, d: number) => void;
+    readonly md_export: (a: number, b: number, c: number) => void;
+    readonly md_import: (a: number, b: number, c: number) => void;
+    readonly odt_import: (a: number, b: number, c: number) => void;
+    readonly pdf_import: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly render_html: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly set_timezone: (a: number, b: number) => void;
+    readonly sheets_eval: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export: (a: number, b: number) => number;
+    readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
+    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
 }
 
 export type SyncInitInput = BufferSource | WebAssembly.Module;
@@ -139,4 +145,4 @@ export function initSync(module: { module: SyncInitInput } | SyncInitInput): Ini
  *
  * @returns {Promise<InitOutput>}
  */
-export default function __wbg_init(module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;
+export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;
