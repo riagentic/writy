@@ -97,7 +97,18 @@ fn same(b: &Node, s: &str) -> bool {
 
 // ── normalization: the canonical form both sides are compared in ──
 
+/// A line break inside a text or an attribute is a space to Djot; a blank line would end the paragraph and break its markup.
+fn one_line(s: &mut String) {
+    if s.contains(['\n', '\r']) {
+        *s = s.split(['\n', '\r']).enumerate().filter(|(i, l)| *i == 0 || !l.trim().is_empty()).map(|(_, l)| l.trim_end()).collect::<Vec<_>>().join(" ")
+            + if s.ends_with(['\n', '\r']) { " " } else { "" };
+    }
+}
+
 pub fn normalize(mut n: Node) -> Node {
+    if let Some(a) = n.attrs_mut() {
+        a.values_mut().for_each(one_line);
+    }
     if let Some(c) = n.kids_mut() {
         let kids: Vec<Node> = std::mem::take(c).into_iter().map(normalize).collect();
         *c = if kids.iter().any(Node::is_inline) { norm_inlines(kids) } else { kids };
@@ -116,6 +127,15 @@ pub fn normalize(mut n: Node) -> Node {
         }
         Node::Item { c, .. } if matches!(c.as_slice(), [Node::Para { a, c }] if a.is_empty() && c.is_empty()) => c.clear(),
         Node::Table { c, .. } => c.sort_by_key(|k| !matches!(k, Node::Caption { .. })), // caption first, rows in order
+        Node::Str { s } | Node::Verb { s, .. } | Node::Math { s, .. } => one_line(s),
+        Node::Dl { c, .. } => {
+            // a term may have several definitions; Djot pairs them, so the others get an empty term
+            for i in (0..c.len()).rev() {
+                if matches!(c[i], Node::Dd { .. }) && (i == 0 || !matches!(c[i - 1], Node::Term { .. })) {
+                    c.insert(i, Node::Term { c: vec![] });
+                }
+            }
+        }
         Node::Link { href, .. } => *href = dest(href),
         Node::Image { src, .. } => *src = dest(src),
         Node::Raw { format, s, .. } if format == "sheet" => {
@@ -504,7 +524,13 @@ fn inlines(c: &[Node], m: Mode, ctx: Ctx) -> String {
 
 fn inlines_into(c: &[Node], m: Mode, ctx: Ctx, o: &mut String) {
     for (i, n) in c.iter().enumerate() {
+        let at = o.len();
         inline(n, m, ctx, o, c.get(i + 1));
+        // right after code or math jotdown reads neither an escape nor another code: an empty comment keeps them apart
+        let glued = matches!(i.checked_sub(1).map(|k| &c[k]), Some(Node::Verb { .. } | Node::Math { .. } | Node::RawI { .. }));
+        if glued && ["\\", "`", "{="].iter().any(|p| o[at..].starts_with(p)) {
+            o.insert_str(at, "{% %}");
+        }
     }
 }
 
@@ -583,6 +609,9 @@ fn inline(n: &Node, m: Mode, ctx: Ctx, o: &mut String, next: Option<&Node>) {
             o.push_str(&cell_safe(attrs(a), ctx));
         }
         Node::Math { display, s } => {
+            if o.ends_with('\\') {
+                o.push_str("{% %}"); // jotdown takes the `$` for escaped
+            }
             o.push_str(if *display { "$$" } else { "$" });
             o.push_str(&ticks(s));
         }
@@ -600,9 +629,9 @@ fn ticks(s: &str) -> String {
     format!("{f}{}{s}{}{f}", pad(s.starts_with('`')), pad(s.ends_with('`')))
 }
 
-/// Attributes inside a table cell: a bare `|` would end the cell.
+/// Attributes inside a table cell: a bare `|` would end the cell, a lone backtick would swallow the rest of the row.
 fn cell_safe(attrs: String, ctx: Ctx) -> String {
-    if ctx == Ctx::Cell { attrs.replace('|', "\\|") } else { attrs }
+    if ctx == Ctx::Cell { attrs.replace('|', "\\|").replace('`', "\\`") } else { attrs }
 }
 
 /// Link/image destinations: Djot has no escapes there, so URL-encode what would end them (`|`: a table cell).

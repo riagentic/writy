@@ -383,3 +383,65 @@ fn blank_paragraphs_and_spaces_stay() {
     assert!(serde_json::to_string(&parse("a\\ \nb\n")).unwrap().contains("hard"));
     assert!(serde_json::to_string(&parse("- x\n\n  ```\n  cmd \\ \n\n  ```\n")).unwrap().contains("cmd \\\\"));
 }
+
+// ── kept on a save and reopen ──
+
+fn doc(c: Vec<Node>) -> Node {
+    Node::Doc { a: Attrs::new(), c }
+}
+fn verb(s: &str) -> Node {
+    Node::Verb { a: Attrs::new(), s: s.into() }
+}
+fn span(k: &str, v: &str, s: &str) -> Node {
+    Node::Span { a: Attrs::from([(k.into(), v.into())]), c: vec![Node::str(s)] }
+}
+
+#[test]
+fn what_follows_code_or_math_stays() {
+    let math = |s: &str| Node::Math { display: false, s: s.into() };
+    for first in [verb("a"), math("a"), Node::RawI { format: "x".into(), s: "a".into() }] {
+        for next in [
+            Node::Hard,
+            verb("b"),
+            math("b"),
+            Node::str("\" x"),
+            Node::str("[0] `x` *y*"),
+            Node::str("\\"),
+            Node::Mark { a: Attrs::new(), c: vec![Node::str("m")] },
+            Node::Ins { a: Attrs::new(), c: vec![Node::str("m")] },
+        ] {
+            keeps(Node::para(vec![Node::str("\\"), first.clone(), next.clone(), Node::str("z")]));
+            keeps(Node::para(vec![Node::Link { a: Attrs::new(), href: "u".into(), c: vec![first.clone(), next, Node::str("z")] }]));
+        }
+    }
+    assert_eq!(write(&parse("`a` b `c`, `d`")), "`a` b `c`, `d`\n");
+}
+
+#[test]
+fn a_blank_line_in_a_text_does_not_break_its_markup() {
+    let alt = "A cat\n\nmade up automatically\r\n";
+    let img = Node::Image { a: Attrs::new(), src: "#att:p.png".into(), c: vec![Node::str(alt)] };
+    assert_eq!(write(&doc(vec![Node::para(vec![img])])), "![A cat made up automatically ](#att:p.png)\n");
+    assert_eq!(write(&doc(vec![Node::para(vec![span("comment", "one\n\ntwo", "x")])])), "[x]{comment=\"one two\"}\n");
+}
+
+#[test]
+fn a_backtick_in_a_comment_keeps_the_table_row() {
+    let cell = |n: Node| Node::Cell { head: false, align: String::new(), c: vec![n] };
+    let row = Node::Row { head: false, c: vec![cell(span("comment", "use ` | here", "Pen")), cell(Node::str("keep"))] };
+    keeps(Node::Table { a: Attrs::new(), c: vec![row] });
+}
+
+#[test]
+fn every_definition_of_a_term_stays() {
+    let dd = |s: &str| Node::Dd { c: vec![Node::para(vec![Node::str(s)])] };
+    let out = keeps(Node::Dl { a: Attrs::new(), c: vec![Node::Term { c: vec![Node::str("T")] }, dd("one"), dd("two"), dd("three")] });
+    assert!(out.contains("two") && out.contains("three"), "{out}");
+}
+
+#[test]
+fn a_picture_in_any_caption_paragraph_stays() {
+    let att = Att { name: "p.png".into(), mime: "image/png".into(), b64: "AAAA".into() };
+    let html = file::build(parse("::: table\n- - x\n\n![](#att:p.png)\n\ncaption\n:::\n"), &[att]);
+    assert_eq!(file::read(&html).atts.len(), 1);
+}

@@ -736,7 +736,7 @@ impl<'a> Ctx<'a> {
             widths.iter().for_each(|w| cols.push_str(&format!("<col style=\"width:{}\">", esc(w))));
             cols.push_str("</colgroup>");
         }
-        let mut caption = None;
+        let mut captions = vec![];
         let mut out = Vec::new();
         for n in c {
             match n {
@@ -762,11 +762,11 @@ impl<'a> Ctx<'a> {
                         out.push((ri < head, r + "</tr>"));
                     }
                 }
-                Node::Para { c, .. } => caption = Some(self.inlines(c)),
+                Node::Para { c, .. } => captions.push(self.inlines(c)),
                 _ => {}
             }
         }
-        let cap = caption.map(|c| format!("<caption>{c}</caption>")).unwrap_or_default();
+        let cap = if captions.is_empty() { String::new() } else { format!("<caption>{}</caption>", captions.join("<br>")) };
         // every column resized in the editor (px): the table is exactly that wide there, so here too
         let px: Option<f64> = widths.iter().map(|w| w.strip_suffix("px").and_then(|n| n.trim().parse::<f64>().ok())).sum();
         let fixed = px.filter(|_| !widths.is_empty()).map(|w| format!("width:{w}px")).unwrap_or_default();
