@@ -1388,6 +1388,7 @@ textarea.jw-cell-edit {
 }
 .jw-show-stage,
 .jw-show-next {
+  contain: layout; /* a "fixed" box in raw HTML stays on its slide */
   padding: 0 !important;
   max-width: none !important;
   container-type: inline-size; /* slide text scales with its box, so the "next" preview is a true miniature */

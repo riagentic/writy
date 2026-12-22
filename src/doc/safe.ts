@@ -16,5 +16,16 @@ export function defuse<T extends ParentNode>(root: T): T {
   return root;
 }
 
+/** A `<style>` reaches the element it stands in, not the app around it. (Read as rules first: a stray `}` cannot close the scope.) */
+function scoped(st: HTMLStyleElement): void {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(st.textContent ?? "");
+  st.textContent = `@scope {\n${[...sheet.cssRules].map((r) => r.cssText).join("\n")}\n}`;
+}
+
 /** Parse HTML without running or loading anything, and defuse it. */
-export const safeBody = (html: string): HTMLElement => defuse(new DOMParser().parseFromString(html, "text/html")).body;
+export const safeBody = (html: string): HTMLElement => {
+  const body = defuse(new DOMParser().parseFromString(html, "text/html")).body;
+  body.querySelectorAll("style").forEach(scoped);
+  return body;
+};

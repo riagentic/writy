@@ -1,6 +1,7 @@
 // Client-side document context shared by node views: attachments, live calc, zoom.
-import type { model as M } from "../vendor/pm.js";
-import type { Att } from "../doc/xast.ts";
+import type { model as M, state as S } from "../vendor/pm.js";
+import type { Att, X } from "../doc/xast.ts";
+import { walk } from "../doc/xast.ts";
 import { type SheetIn, type SheetOut, sheetsEval } from "../core/index.ts";
 
 // ── attachments ──
@@ -25,8 +26,29 @@ export function addAtt(name: string, mime: string, b64: string, into: Map<string
   return `#att:${n}`;
 }
 
-/** The attachments a file needs: those it references, plus non-media extras. Unused ones stay in memory, for undo and paste. */
-export const usedOf = (used: Set<string>): Att[] => allAtts().filter((a) => used.has(a.name) || !/^(image|video|audio)\//.test(a.mime));
+/** The attachments a file needs: every `#att:` it names — pictures, links, raw HTML, styles. Others stay in memory only, for undo and paste. */
+export function usedAtts(x: X): Att[] {
+  const used = new Set<string>();
+  walk(x, (n) => {
+    for (const s of [n.src, n.href]) if (s?.startsWith("#att:")) used.add(s.slice(5));
+    for (const m of (n.t === "raw" || n.t === "raw_inline" ? n.s ?? "" : "").matchAll(/#att:([\w.\-]+)/g)) used.add(m[1]);
+  });
+  return allAtts().filter((a) => used.has(a.name));
+}
+
+// ── typing that is not in the document yet ──
+/** A sheet cell, the formula bar or a shape's text while it is typed. `commit` puts it in; `tr` = the document as if it were in. */
+export type Pending = { commit: () => void; tr: () => S.Transaction | null };
+let pending: Pending | null = null;
+let told = () => {};
+export const getPending = (): Pending | null => pending;
+export const onPending = (f: () => void): void => void (told = f);
+/** Say so on every change of the typed text; null when it is done or given up. */
+export const setPending = (p: Pending | null): void => {
+  if (!p && !pending) return;
+  pending = p;
+  told();
+};
 
 function b64ToBlob(b64: string, mime: string): Blob {
   const bin = atob(b64);

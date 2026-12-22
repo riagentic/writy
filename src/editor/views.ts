@@ -2,10 +2,10 @@
 import { jumpTo } from "./outline.ts";
 import { state } from "../vendor/pm.js";
 import type { model as M, view as V } from "../vendor/pm.js";
-import { calcResult, currentSheets, getZoom, lookup, MM, subscribe, urlFor } from "./store.ts";
+import { calcResult, currentSheets, getZoom, lookup, MM, setPending, subscribe, urlFor } from "./store.ts";
 import { codeLangs, gridFormat, mathHtml, renderHtml } from "../core/index.ts";
 import { domAttrs } from "./schema.ts";
-import { SheetView } from "./sheetview.ts";
+import { forApp, SheetView } from "./sheetview.ts";
 import { type Box, type Ends, endsOf, fromEnds, handleAt, HANDLES, isLine, moveEnd, resizeBox } from "./shapegeo.ts";
 import { ask, form, toast } from "../ui/dialog.ts";
 
@@ -152,18 +152,29 @@ class ShapeView extends Atom {
     txt.classList.add("editing");
     txt.focus();
     getSelection()?.selectAllChildren(txt);
+    const typed = () => txt.innerText.replace(/\n+$/, "");
     const done = () => {
       if (this.editing !== txt) return;
       this.editing = null;
-      const text = txt.innerText.replace(/\n+$/, "");
+      const text = typed();
       txt.contentEditable = "false";
       txt.classList.remove("editing");
       if (text !== this.node.attrs.text) setAttrs(this.view, this.getPos, this.node, { text });
       else this.draw();
+      setPending(null);
       this.view.focus();
     };
     txt.onblur = done;
+    txt.oninput = () =>
+      setPending({
+        commit: done,
+        tr: () => {
+          const pos = this.getPos();
+          return pos === undefined ? null : this.view.state.tr.setNodeMarkup(pos, null, { ...this.node.attrs, text: typed() });
+        },
+      });
     txt.onkeydown = (e) => {
+      if (forApp(e)) return done(); // Ctrl+S, F5 …: kept first, then the app gets the key
       e.stopPropagation();
       if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) (e.preventDefault(), done());
     };

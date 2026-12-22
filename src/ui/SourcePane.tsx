@@ -2,7 +2,7 @@
 import type { JSX } from "aio";
 import { onCleanup, onMount, useRef } from "aio/air";
 import { cmCommands, cmLanguage, cmSearch, cmState, cmView, lezerHighlight } from "../vendor/pm.js";
-import { applySource, doc, onSourcePane, setSourceOpen } from "../editor/session.ts";
+import { applySource, doc, onSourcePane, setSourceOpen, syncSourceNow } from "../editor/session.ts";
 
 const t = lezerHighlight.tags;
 
@@ -77,10 +77,15 @@ export default function SourcePane(): JSX.Element {
     if (err.current) err.current.textContent = e ?? "";
   };
   const show = () => {
-    const next = doc.source.peek();
-    if (!cm || next === cm.state.doc.toString()) return;
+    const next = doc.source.peek(), was = cm?.state.doc.toString() ?? "";
+    if (!cm || next === was) return;
+    // only what differs, so the cursor stays where it is
+    let from = 0, end = 0;
+    const most = Math.min(was.length, next.length);
+    while (from < most && was[from] === next[from]) from++;
+    while (end < most - from && was[was.length - 1 - end] === next[next.length - 1 - end]) end++;
     echo = true;
-    cm.dispatch({ changes: { from: 0, to: cm.state.doc.length, insert: next } });
+    cm.dispatch({ changes: { from, to: was.length - end, insert: next.slice(from, next.length - end) } });
     echo = false;
   };
   onMount(() => {
@@ -98,6 +103,8 @@ export default function SourcePane(): JSX.Element {
           djot,
           cmLanguage.syntaxHighlighting(style),
           cmView.EditorView.contentAttributes.of({ "aria-label": "Djot source" }),
+          // what was just typed in the page first: this text replaces the page
+          cmView.EditorView.domEventHandlers({ focus: () => (syncSourceNow(), false) }),
           cmView.EditorView.updateListener.of((u) => {
             if (!u.docChanged || echo) return;
             clearTimeout(timer);
@@ -106,7 +113,7 @@ export default function SourcePane(): JSX.Element {
         ],
       }),
     });
-    const off = doc.source.subscribe(() => void (cm?.hasFocus || show()));
+    const off = doc.source.subscribe(() => void (timer !== undefined || show()));
     onSourcePane({
       flush,
       reset: () => {

@@ -1,4 +1,5 @@
 // File system edge: read/write, drafts, legacy-format conversion. Server only.
+import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { type RawRouteHandler, serverFns } from "aio";
 
@@ -44,10 +45,18 @@ const stampOf = (path: string): Promise<string> =>
 async function writeAtomic(path: string, body: ReadableStream<Uint8Array> | string, expect = ""): Promise<string | null> {
   const real = await Deno.realPath(path).catch(() => path); // a symlink stays one: write the file it points to
   const mode = (await Deno.stat(real).catch(() => null))?.mode;
+  // a rename would replace a read-only file without a word
+  if (mode != null) {
+    (await Deno.open(real, { write: true }).catch((e) => {
+      throw e instanceof Deno.errors.PermissionDenied ? new Error("this file is read-only. Use Save as to keep your version in another file.") : e;
+    })).close();
+  }
   const tmp = `${real}.${crypto.randomUUID().slice(0, 8)}.jw-tmp`; // own name: two writes never share one
   try {
     if (typeof body === "string") await Deno.writeTextFile(tmp, body);
     else await Deno.writeFile(tmp, body);
+    const f = await Deno.open(tmp, { write: true });
+    await f.sync().finally(() => f.close()); // on the disk before it takes the old one's place: a power cut leaves one of the two whole
     if (mode != null) await Deno.chmod(tmp, mode & 0o777).catch(() => {});
     const now = expect && await stampOf(real);
     if (now && now !== expect) return (await Deno.remove(tmp), null);
@@ -67,10 +76,22 @@ const safeId = (id: string) => {
   return id;
 };
 /** `stamp`: the version of `path` the unsaved work started from. */
-export type Draft = { id: string; path: string; name: string; time: number; stamp?: string };
+export type Draft = { id: string; path: string; name: string; time: number; stamp?: string; browser?: string; pid?: number };
+/** Its Writy is not running any more (`other` = it runs, and is not this one). */
+export type FoundDraft = Draft & { from: "this" | "other" | "gone" };
+const runs = (pid?: number): FoundDraft["from"] => {
+  if (!pid) return "other"; // written by an older version: its age tells
+  if (pid === Deno.pid) return "this";
+  try {
+    process.kill(pid, 0); // asks only whether it is there
+    return "other";
+  } catch (e) {
+    return (e as { code?: string }).code === "EPERM" ? "other" : "gone";
+  }
+};
 
 /** A conversion that hangs must not block the ones after it. */
-const OFFICE_MS = 5 * 60_000;
+const OFFICE_MS = 5 * 60_000, PDF_MS = 2 * 60_000;
 let office: Promise<unknown> = Promise.resolve();
 /** Run soffice headless, one at a time, in Writy's own profile: with the user's profile an open LibreOffice window takes the
  *  job over and prints nothing. Maps "not installed" to a readable error. Returns what it printed. */
@@ -96,11 +117,17 @@ async function sofficeNow(args: string[]): Promise<string> {
 async function pdfXml(path: string): Promise<{ xml: string; images: Record<string, string> }> {
   const tmp = await Deno.makeTempDir({ prefix: "jw-pdf-" });
   try {
-    const p = await new Deno.Command("pdftohtml", { args: ["-xml", "-nodrm", "-q", "-fmt", "png", path, `${tmp}/d`], stdout: "piped", stderr: "piped" })
+    const p = await new Deno.Command("pdftohtml", {
+      args: ["-xml", "-nodrm", "-q", "-fmt", "png", path, `${tmp}/d`],
+      stdout: "piped",
+      stderr: "piped",
+      signal: AbortSignal.timeout(PDF_MS),
+    })
       .output()
       .catch((e) => {
         throw e instanceof Deno.errors.NotFound ? new Error("poppler (pdftohtml) is not installed — needed for PDF import") : e;
       });
+    if (p.signal) throw new Error("reading this PDF took too long");
     if (!p.success) throw new Error(new TextDecoder().decode(p.stderr) || "pdftohtml failed");
     const images: Record<string, string> = {};
     for await (const e of Deno.readDir(tmp)) if (/\.(png|jpe?g)$/i.test(e.name)) images[e.name] = b64(await Deno.readFile(`${tmp}/${e.name}`));
@@ -131,7 +158,7 @@ async function convertTo(html: string, path: string, fmt: string): Promise<{ pat
     await Deno.writeTextFile(`${tmp}/${stem}.html`, html);
     const filter = fmt === "docx" ? "docx:MS Word 2007 XML" : "odt:writer8";
     await soffice(["--infilter=HTML (StarWriter)", "--convert-to", filter, "--outdir", tmp, `${tmp}/${stem}.html`]);
-    await Deno.copyFile(`${tmp}/${stem}.${fmt}`, path);
+    await writeAtomic(path, (await Deno.open(`${tmp}/${stem}.${fmt}`)).readable);
     return { path, name: base(path) };
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => {});
@@ -158,14 +185,16 @@ export const files = serverFns("files", {
   },
   stamp: stampOf,
   // ── crash recovery: one draft per editing session ──
-  draftList: async (): Promise<Draft[]> => {
-    const out: Draft[] = [];
+  draftList: async (): Promise<FoundDraft[]> => {
+    const out: FoundDraft[] = [];
     try {
       for await (const e of Deno.readDir(draftDir())) {
         if (e.name.endsWith(".jw-tmp")) await dropStale(`${draftDir()}/${e.name}`);
         if (!e.name.endsWith(".json")) continue;
         try {
-          out.push(JSON.parse(await Deno.readTextFile(`${draftDir()}/${e.name}`)));
+          const d: Draft = JSON.parse(await Deno.readTextFile(`${draftDir()}/${e.name}`));
+          await Deno.stat(`${draftDir()}/${safeId(d.id)}.html`); // without its document there is nothing to restore
+          out.push({ ...d, from: runs(d.pid) });
         } catch { /* a damaged or just dropped draft must not hide the others */ }
       }
     } catch (e) {
@@ -173,8 +202,12 @@ export const files = serverFns("files", {
     }
     return out.sort((a, b) => b.time - a.time);
   },
-  /** Heartbeat for an unchanged draft: refresh its time without resending the document. */
-  draftTouch: (id: string, path: string, name: string, stamp: string) => draftMeta({ id, path, name, stamp, time: Date.now() }),
+  /** Heartbeat for an unchanged draft: refresh its time without resending the document. false = it is not there any more. */
+  draftTouch: async (id: string, path: string, name: string, stamp: string, browser: string): Promise<boolean> => {
+    if (!(await stampOf(`${draftDir()}/${safeId(id)}.html`))) return false;
+    await draftMeta({ id, path, name, stamp, browser, pid: Deno.pid, time: Date.now() });
+    return true;
+  },
   draftDrop: async (id: string) => {
     for (const x of [".html", ".json"]) await Deno.remove(`${draftDir()}/${safeId(id)}${x}`).catch(() => {});
   },
@@ -255,7 +288,15 @@ export const routes: Record<string, RawRouteHandler> = {
       const id = safeId(need(q, "id"));
       await Deno.mkdir(draftDir(), { recursive: true });
       await writeAtomic(`${draftDir()}/${id}.html`, req.body ?? "");
-      await draftMeta({ id, path: q.get("path") ?? "", name: q.get("name") ?? "", stamp: q.get("stamp") ?? "", time: Date.now() });
+      await draftMeta({
+        id,
+        path: q.get("path") ?? "",
+        name: q.get("name") ?? "",
+        stamp: q.get("stamp") ?? "",
+        browser: q.get("browser") ?? "",
+        pid: Deno.pid,
+        time: Date.now(),
+      });
       return json({ ok: true });
     },
   }),

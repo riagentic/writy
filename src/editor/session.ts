@@ -3,7 +3,7 @@ import { serverFn } from "aio";
 import { signal } from "aio/air";
 import { commands, history, model as pmModel, state, tables, view as pmView } from "../vendor/pm.js";
 import type { model as M, state as S, view as V } from "../vendor/pm.js";
-import type { files } from "../server/files.server.ts";
+import type { files, FoundDraft } from "../server/files.server.ts";
 import { prefs } from "../cell/prefs.ts";
 import * as core from "../core/index.ts";
 import { type Att, para, str, walk, type X } from "../doc/xast.ts";
@@ -15,7 +15,7 @@ import { formattingMarks, marksPlugin } from "./marks.ts";
 import { slideFitPlugin } from "./slidefit.ts";
 import { nodeViews, shapeKeys } from "./views.ts";
 import { defuse } from "../doc/safe.ts";
-import { addAtt, allAtts, getAtt, recompute, setAtts, usedOf } from "./store.ts";
+import { addAtt, allAtts, getAtt, getPending, onPending, recompute, setAtts, setPending, usedAtts } from "./store.ts";
 import { trackPlugin } from "./track.ts";
 import { pagesPlugin } from "./paginate.ts";
 import { highlightPlugin } from "./highlight.ts";
@@ -115,28 +115,91 @@ let openJob = 0;
 /** The file this document was last read from or written to, and the version (stamp) it had then. */
 let disk = { path: "", stamp: "" };
 const stampFor = (path: string): string => disk.path === path ? disk.stamp : "";
-/** Drafts untouched this long belong to a closed/crashed window. */
+/** Drafts untouched this long belong to a closed/crashed window, when nothing better tells. */
 const ORPHAN_MS = 3 * 60_000;
 
+/** Who this browser is (all windows that can see each other's locks), and a lock this window holds for as long as it lives. */
+const browser = (() => {
+  try {
+    const id = localStorage.getItem("writy:browser") ?? crypto.randomUUID();
+    localStorage.setItem("writy:browser", id);
+    return "locks" in navigator ? id : "";
+  } catch {
+    return "";
+  }
+})();
+const lockOf = (id: string) => `writy:draft:${id}`;
+if (browser) navigator.locks.request(lockOf(draftId), () => new Promise(() => {})).catch(() => {});
+
+/** Does nobody work on this draft any more? */
+async function isLeft(d: FoundDraft): Promise<boolean> {
+  if (d.id === draftId) return false;
+  const held = browser ? (await navigator.locks.query()).held ?? [] : [];
+  if (held.some((l) => l.name === lockOf(d.id))) return false;
+  return d.from === "gone" || (d.from === "this" && !!browser && d.browser === browser) || Date.now() - d.time > ORPHAN_MS;
+}
+
+/** The document with what is being typed in a cell or a shape. */
+const docNow = (): M.Node => getPending()?.tr()?.doc ?? view!.state.doc;
+/** Put that typing into the document: before it is saved, closed or replaced. */
+const settle = () => getPending()?.commit();
+/** Was the document clean when that typing started (`at` = its last edit)? Giving the typing up makes it clean again. */
+let cleanAt = -1;
+onPending(() => {
+  if (getPending()) {
+    if (!doc.dirty.peek()) (cleanAt = rev, doc.dirty.set(true));
+    draftSoon();
+  } else if (cleanAt === rev) (doc.dirty.set(false), dropDraft());
+  if (!getPending()) cleanAt = -1;
+});
+
+/** Back up after a pause in typing — and in the middle of it when it goes on (rarer when that takes long). */
+const PAUSE_MS = 3000, AT_LEAST_MS = 10_000;
+let waitingSince = 0, draftCost = 0;
+function draftSoon() {
+  waitingSince ||= Date.now();
+  clearTimeout(draftTimer);
+  const left = Math.max(AT_LEAST_MS, draftCost * 50) - (Date.now() - waitingSince);
+  draftTimer = setTimeout(saveDraft, Math.max(0, Math.min(PAUSE_MS, left)));
+}
+let warned = false;
+
 function saveDraft() {
+  waitingSince = 0;
   if (!view || !doc.dirty.peek()) return;
-  const [path, name] = [doc.path.peek(), doc.name.peek()];
-  if (drafted === view.state.doc) return queueDraft(() => api.draftTouch(draftId, path, name, stampFor(path)));
-  const x = currentX(), html = core.fileBuild(x, usedAtts(x)), stamp = stampFor(path), at = (drafted = view.state.doc);
+  const [path, name, stamp, at] = [doc.path.peek(), doc.name.peek(), stampFor(doc.path.peek()), docNow()];
+  if (drafted && drafted.eq(at)) {
+    return queueDraft(async () => {
+      if (await api.draftTouch(draftId, path, name, stamp, browser) || !drafted) return;
+      drafted = null; // someone threw it away while this window works on it
+      saveDraft();
+    });
+  }
+  const t0 = performance.now();
+  const x = fromPM(at), html = core.fileBuild(x, usedAtts(x));
+  draftCost = performance.now() - t0;
+  drafted = at;
   hasDraft = true;
-  queueDraft(() => io.draftSave(draftId, path, name, stamp, html).catch((e) => (drafted === at && (drafted = null), Promise.reject(e))));
+  queueDraft(() =>
+    io.draftSave(draftId, path, name, stamp, browser, html).then(() => (warned = false), (e) => {
+      if (drafted === at) drafted = null;
+      if (!warned) toast(`Writy can't keep a backup of your unsaved work (${friendly(e)}). Save soon.`, "error");
+      warned = true;
+    })
+  );
 }
 
 function dropDraft() {
   clearTimeout(draftTimer);
+  waitingSince = 0;
   drafted = null;
   if (hasDraft) (hasDraft = false, queueDraft(() => api.draftDrop(draftId)));
 }
 
 /** Offer to restore drafts left by windows that closed without saving. */
 async function recover() {
-  const old = (await api.draftList().catch(() => [])).filter((d) => d.id !== draftId && Date.now() - d.time > ORPHAN_MS);
-  for (const d of old) {
+  for (const d of await api.draftList().catch(() => [])) {
+    if (!(await isLeft(d))) continue;
     const when = new Date(d.time).toLocaleString();
     const r = await choose("Document Recovery", `Writy found unsaved changes to "${d.name}" from ${when}. Restore them?`, [
       { label: "Restore", value: "restore", primary: true },
@@ -265,8 +328,7 @@ function changed() {
     clearTimeout(srcTimer);
     srcTimer = setTimeout(syncSource, 250);
   }
-  clearTimeout(draftTimer);
-  draftTimer = setTimeout(saveDraft, 3000);
+  draftSoon();
 }
 
 function stats() {
@@ -340,6 +402,7 @@ function afterLoad() {
 
 export function load(x: X, atts: Att[], path: string, name: string, stale = false, stamp = ""): void {
   const next = makeState(toPM(x)); // first: a document that cannot be shown leaves the open one as it is
+  setPending(null);
   gen++;
   openJob++;
   setAtts(atts);
@@ -447,6 +510,7 @@ export async function newDoc(src = ""): Promise<void> {
 }
 
 async function confirmDiscard(): Promise<boolean> {
+  settle();
   sourcePane?.flush();
   if (!doc.dirty.peek()) return true;
   const r = await choose("Writy", `Do you want to save the changes to "${doc.name.peek()}"?`, [
@@ -462,6 +526,7 @@ async function confirmDiscard(): Promise<boolean> {
  *  close button do nothing: veto, ask Save / Don't Save / Cancel ourselves, then close for real. A browser tab asks itself. */
 let leaving = false, asking = false;
 export function beforeLeave(e: BeforeUnloadEvent): void {
+  settle();
   sourcePane?.flush();
   if (leaving || !doc.dirty.peek()) return;
   e.preventDefault();
@@ -664,15 +729,6 @@ export function currentX(): X {
   return fromPM(view!.state.doc);
 }
 
-function usedAtts(x: X): Att[] {
-  const used = new Set<string>();
-  walk(x, (n) => {
-    const s = n.src ?? "";
-    if (s.startsWith("#att:")) used.add(s.slice(5));
-  });
-  return usedOf(used);
-}
-
 /** The exact .html that Save writes now (for the browser preview). */
 export const fileHtml = (): string => {
   const x = currentX();
@@ -745,6 +801,7 @@ async function write(to: string, g: number): Promise<boolean | null> {
     let at = 0;
     const r = await busy(`Saving ${baseName(path)}…`, async () => {
       if (g !== gen) return false;
+      settle();
       sourcePane?.flush();
       const x = currentX();
       at = rev;
@@ -796,6 +853,7 @@ async function chooseTarget(suggest: string, exts: string[]): Promise<string | n
 
 export async function exportAs(kind: "dj" | "md" | "docx" | "odt", to?: string): Promise<void> {
   if (!view) return;
+  settle();
   sourcePane?.flush();
   const x = currentX();
   const path = to ?? (await chooseTarget(doc.name.peek().replace(/\.[^.]+$/, `.${kind}`), kind === "md" ? ["md", "markdown"] : [kind]));
@@ -839,6 +897,7 @@ export async function saveCsv(sheet: string, rows: string[][], to?: string): Pro
  */
 export function preparePrint(): void {
   if (!view) return;
+  settle();
   const x = currentX();
   const file = defuse(new DOMParser().parseFromString(core.fileBuild(x, usedAtts(x)), "text/html"));
   let host = document.querySelector<HTMLElement>(".jw-print");
@@ -869,7 +928,15 @@ export function setSourceOpen(open: boolean): void {
   if (open) syncSource();
 }
 
+/** The page's last edits, now (the source pane gets the cursor). */
+export function syncSourceNow(): void {
+  if (srcTimer === undefined) return;
+  clearTimeout(srcTimer);
+  syncSource();
+}
+
 function syncSource() {
+  srcTimer = undefined;
   if (view) doc.source.set(core.djotWrite(currentX()));
 }
 
@@ -951,14 +1018,16 @@ export async function insertMediaFromPath(path: string): Promise<void> {
 function insertFiles(list: File[], at?: number): boolean {
   const media = list.filter((f) => /^(image|video|audio)\//.test(f.type));
   if (!media.length || !view) return false;
+  const g = gen;
   (async () => {
     for (const f of media) {
-      const src = addAtt(f.name, f.type, await b64Of(f));
-      const node = schema.nodes.image.create({ src, alt: f.name.replace(/\.[^.]+$/, "") });
-      const tr = at !== undefined ? view!.state.tr.insert(at, node) : view!.state.tr.replaceSelectionWith(node);
-      view!.dispatch(tr);
+      const b64 = await b64Of(f);
+      if (g !== gen || !view) return; // another document is open now
+      const node = schema.nodes.image.create({ src: addAtt(f.name, f.type, b64), alt: f.name.replace(/\.[^.]+$/, "") });
+      const s = view.state;
+      view.dispatch(at !== undefined ? s.tr.insert(Math.min(at, s.doc.content.size), node) : s.tr.replaceSelectionWith(node));
     }
-  })();
+  })().catch((e) => toast(`Could not insert the file: ${friendly(e)}`, "error"));
   return true;
 }
 
@@ -1029,6 +1098,8 @@ export { getAtt };
 (globalThis as Record<string, unknown>).jw = {
   load: (src: string) => load(core.djotParse(src), [], "", "Test.html"),
   source: () => core.djotWrite(currentX()),
+  /** Replace the document as the source pane does (tests). */
+  setSource: (text: string) => applySource(text),
   html: () => core.fileBuild(currentX(), allAtts()),
   view: () => view,
   /** Where Save writes ("" = it asks) (tests). */

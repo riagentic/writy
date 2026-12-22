@@ -73,7 +73,7 @@ export const io = {
   toDocx: async (path: string) => bytes(await call("/io/docx", { path })),
   pdfXml: (path: string) => call("/io/pdf", { path }).then((r) => r.json() as Promise<{ xml: string; images: Record<string, string> }>),
   convertTo: (html: string, path: string, fmt: "docx" | "odt") => call("/io/convert", { path, fmt }, { method: "PUT", body: html }).then(ok),
-  draftSave: (id: string, path: string, name: string, stamp: string, html: string) =>
-    call("/io/draft", { id, path, name, stamp }, { method: "PUT", body: html }),
+  draftSave: (id: string, path: string, name: string, stamp: string, browser: string, html: string) =>
+    call("/io/draft", { id, path, name, stamp, browser }, { method: "PUT", body: html }),
   draftRead: (id: string) => call("/io/draft", { id }).then((r) => r.text()),
 };

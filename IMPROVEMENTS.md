@@ -160,16 +160,16 @@ Four independent audits plus hands-on use. Order: what loses work first, then wh
 
 | #  | Item                                                                                             | Status |
 | -- | ------------------------------------------------------------------------------------------------ | ------ |
-| 1  | 🐞 Text being typed in a cell, the formula bar or a shape: no save, no unsaved mark, no recovery | ⬜     |
-| 2  | 🐞 Reopened within 3 minutes of a crash: no offer to restore                                     | ⬜     |
-| 3  | 🐞 Typing without a pause was not backed up for up to a minute                                   | ⬜     |
-| 4  | 🐞 The source pane replaced what was just typed in the page                                      | ⬜     |
-| 5  | 🐞 Files attached as a link, or used in raw HTML and styles, were missing from the saved file    | ⬜     |
-| 6  | 🐞 A picture copied into another document was lost                                               | ⬜     |
-| 7  | 🐞 A deleted attachment stayed inside the saved file                                             | ⬜     |
-| 8  | 🐞 Discarding the draft of a window that is still open ended its protection                      | ⬜     |
-| 9  | 🐞 A read-only file was replaced without a question; an export could destroy the one before it   | ⬜     |
-| 10 | 🐞 Pasted HTML could make Save fail; a page's styles could hide the app; a PDF could hang import | ⬜     |
+| 1  | 🐞 Text being typed in a cell, the formula bar or a shape: no save, no unsaved mark, no recovery | ✅     |
+| 2  | 🐞 Reopened within 3 minutes of a crash: no offer to restore                                     | ✅     |
+| 3  | 🐞 Typing without a pause was not backed up for up to a minute                                   | ✅     |
+| 4  | 🐞 The source pane replaced what was just typed in the page                                      | ✅     |
+| 5  | 🐞 Files attached as a link, or used in raw HTML and styles, were missing from the saved file    | ✅     |
+| 6  | 🐞 A picture copied into another document was lost                                               | ✅     |
+| 7  | 🐞 A deleted attachment stayed inside the saved file                                             | ✅     |
+| 8  | 🐞 Discarding the draft of a window that is still open ended its protection                      | ✅     |
+| 9  | 🐞 A read-only file was replaced without a question; an export could destroy the one before it   | ✅     |
+| 10 | 🐞 Pasted HTML could make Save fail; a page's styles could hide the app; a PDF could hang import | ✅     |
 
 ### 7f — files in and out
 

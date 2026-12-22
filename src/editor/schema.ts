@@ -2,7 +2,7 @@
 // Every block keeps its Djot attributes in `a` (id, class, align, color, …).
 import { model, tables } from "../vendor/pm.js";
 import type { model as M } from "../vendor/pm.js";
-import { urlFor } from "./store.ts";
+import { addAtt, getAtt, urlFor } from "./store.ts";
 
 type Attrs = Record<string, string>;
 type DOMOut = M.DOMOutputSpec;
@@ -237,7 +237,7 @@ const nodes: Record<string, M.NodeSpec> = {
       },
     }],
     // real URL so pictures survive a copy into other apps; data-jw keeps "#att:" for Writy
-    toDOM: (n): DOMOut => ["img", { src: urlFor(n.attrs.src).url || n.attrs.src, alt: n.attrs.alt }],
+    toDOM: (n): DOMOut => ["img", { src: dataUrl(n.attrs.src) || urlFor(n.attrs.src).url || n.attrs.src, alt: n.attrs.alt }],
   },
   math: { inline: true, group: "inline", atom: true, attrs: { tex: { default: "" }, display: { default: false } } },
   calc: { inline: true, group: "inline", atom: true, attrs: { ref: { default: "" }, cached: { default: "" } } },
@@ -323,14 +323,36 @@ function withAttrs(out: DOMOut, extra: Record<string, string>): DOMOut {
   return (isAttrs ? [tag, { ...(second as object), ...extra }, ...rest] : [tag, extra, ...(second === undefined ? [] : [second]), ...rest]) as DOMOut;
 }
 
-/** The attrs a copy carries; a damaged value is ignored (false = this rule does not match). */
-const ownAttrs = (s = "{}"): Record<string, unknown> | false => {
+/** Is `v` of the same kind as the attribute's default? A web page can put anything on the clipboard. */
+const fits = (v: unknown, like: unknown): boolean =>
+  Array.isArray(like)
+    ? Array.isArray(v) && v.every((x) => Array.isArray(x) ? x.every((y) => typeof y === "string") : typeof x === typeof like[0] && !Array.isArray(like[0]))
+    : like && typeof like === "object"
+    ? !!v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string")
+    : like === null || like === undefined
+    ? v === null || typeof v !== "object" || (Array.isArray(v) && v.every((x) => typeof x === "number"))
+    : typeof v === typeof like;
+
+/** The attrs a copy carries, without those of a wrong kind; damaged as a whole = false (this rule does not match). */
+const ownAttrs = (specs: Record<string, { default?: unknown }>, s = "{}"): Record<string, unknown> | false => {
   try {
     const v = JSON.parse(s);
-    return v && typeof v === "object" && !Array.isArray(v) ? v : false;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+    return Object.fromEntries(Object.entries(v).filter(([k, x]) => k in specs && fits(x, specs[k].default)));
   } catch {
     return false;
   }
+};
+
+/** A picture kept in this document, as a data: URL other apps and other documents can read (not a film of 100 MB). */
+const dataUrl = (src: string): string => {
+  const a = src.startsWith("#att:") ? getAtt(src.slice(5)) : undefined;
+  return a && a.b64.length < 2e7 ? `data:${a.mime};base64,${a.b64}` : "";
+};
+/** A pasted picture brings its data along: into this document, unless it is here already. */
+const bringAtt = (src: unknown, img: string): unknown => {
+  const m = typeof src === "string" && src.startsWith("#att:") ? /^data:([^;,]+);base64,([A-Za-z0-9+/=]*)$/.exec(img) : null;
+  return m ? addAtt((src as string).slice(5), m[1], m[2]) : src;
 };
 
 function fidelity<T extends Spec>(specs: Record<string, T>, inline: (s: T) => boolean): Record<string, T> {
@@ -341,7 +363,14 @@ function fidelity<T extends Spec>(specs: Record<string, T>, inline: (s: T) => bo
       continue;
     }
     const toDOM = (spec.toDOM ?? (() => [inline(spec) ? "span" : "div", { class: `jw-atom-${name}` }])) as (n: M.Node | M.Mark, x?: unknown) => DOMOut;
-    const own = { tag: `[data-jw-t="${name}"]`, priority: 100, getAttrs: (d: HTMLElement) => ownAttrs(d.dataset.jw) };
+    const own = {
+      tag: `[data-jw-t="${name}"]`,
+      priority: 100,
+      getAttrs: (d: HTMLElement) => {
+        const a = ownAttrs(spec.attrs!, d.dataset.jw);
+        return a && name === "image" ? { ...a, src: bringAtt(a.src, d.getAttribute("src") ?? "") } : a;
+      },
+    };
     out[name] = {
       ...spec,
       toDOM: (n: M.Node | M.Mark, x?: unknown) => withAttrs(toDOM(n, x), tagged(name, n.attrs)),

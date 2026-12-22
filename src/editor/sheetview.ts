@@ -6,7 +6,7 @@ import { sheetsEval } from "../core/index.ts";
 import { history } from "../vendor/pm.js";
 import type { model as M, view as V } from "../vendor/pm.js";
 import { state } from "../vendor/pm.js";
-import { calcResult, sheetsOf, subscribe } from "./store.ts";
+import { calcResult, setPending, sheetsOf, subscribe } from "./store.ts";
 import { colIndex, colLetters as colName, cycleRef, type Edit, isTotal, matchSheets, moveRefs, renameRefs, shiftRange, shiftRefs } from "./refs.ts";
 import { applyStyle, moveRows, parseStyles, type Patch, splitRules, stepDecimals, type Style, styleAt, styleCss } from "./cellstyle.ts";
 import { formulaHint } from "./fnhints.ts";
@@ -164,7 +164,12 @@ export class SheetView implements V.NodeView {
     this.bar.setAttribute("aria-label", "Formula bar");
     this.bar.placeholder = "Value or =formula";
     this.bar.spellcheck = false;
-    this.bar.oninput = () => ((this.barAt ??= this.focus), (this.point = null), this.showHint(this.bar));
+    this.bar.oninput = () => {
+      const at = this.barAt ??= this.focus;
+      this.point = null;
+      this.showHint(this.bar);
+      this.typing(at, () => this.bar.value, () => this.saveBar());
+    };
     this.bar.onblur = () => ((this.hint.hidden = true), this.saveBar());
     this.bar.onkeydown = (e) => {
       if (e.isComposing) return e.stopPropagation();
@@ -173,7 +178,7 @@ export class SheetView implements V.NodeView {
       if (e.key === "Tab" && this.complete(this.bar)) e.preventDefault();
       else if (e.key === "F4") (e.preventDefault(), refCycle(this.bar));
       else if (e.key === "Enter") (e.preventDefault(), this.saveBar(), this.move(e.shiftKey ? -1 : 1, 0, false));
-      else if (e.key === "Escape") (e.preventDefault(), (this.barAt = null), this.grid.focus(), this.render());
+      else if (e.key === "Escape") (e.preventDefault(), (this.barAt = null), setPending(null), this.grid.focus(), this.render());
     };
     this.stats = el("span", "jw-sheet-stats");
     this.stats.setAttribute("aria-live", "polite");
@@ -256,7 +261,8 @@ export class SheetView implements V.NodeView {
     const w = Math.max(1, ...rows.map((r) => r.length));
     this.set({ rows: rows.map((r) => [...r, ...Array(w - r.length).fill("")]) });
   }
-  private commit(p: Pos, typed: string): void {
+  /** The rows with `typed` in cell `p`; null when nothing changes. */
+  private withCell(p: Pos, typed: string): string[][] | null {
     let v = localNumber(typed); // "1,5" where the locale writes a decimal comma
     if (v.startsWith("=") && v.includes("!")) v = matchSheets(v, sheetsOf(this.view.state.doc).map((x) => x.id));
     const rows = this.rows();
@@ -264,15 +270,31 @@ export class SheetView implements V.NodeView {
     rows.forEach((r) => {
       while (r.length <= p.c) r.push("");
     });
-    if (rows[p.r][p.c] === v) return;
+    if (rows[p.r][p.c] === v) return null;
     rows[p.r][p.c] = v;
-    this.setRows(rows);
+    return rows;
+  }
+  private commit(p: Pos, typed: string): void {
+    const rows = this.withCell(p, typed);
+    if (rows) this.setRows(rows);
+  }
+  /** What is typed counts as unsaved work before it is in the cell. */
+  private typing(p: Pos, text: () => string, commit: () => void): void {
+    setPending({
+      commit,
+      tr: () => {
+        const rows = this.withCell(p, text()), pos = this.getPos();
+        return rows && pos !== undefined ? this.view.state.tr.setNodeMarkup(pos, null, { ...this.node.attrs, rows }) : null;
+      },
+    });
   }
   /** Save what was typed in the formula bar: before the cell cursor moves or the sheet changes. */
   private saveBar(): void {
     const p = this.barAt;
     this.barAt = null;
-    if (p) this.commit(p, this.bar.value);
+    if (!p) return;
+    this.commit(p, this.bar.value);
+    setPending(null);
   }
 
   // ── selection ──
@@ -382,7 +404,8 @@ export class SheetView implements V.NodeView {
     inp.focus();
     inp.setSelectionRange(inp.value.length, inp.value.length);
     this.bar.value = inp.value;
-    inp.oninput = () => ((this.bar.value = inp.value), (this.point = null), this.showHint(inp));
+    const tell = () => this.typing(p, () => inp.value, () => done(true));
+    inp.oninput = () => ((this.bar.value = inp.value), (this.point = null), this.showHint(inp), tell());
     this.showHint(inp);
     const done = (save: boolean, dr = 0, dc = 0, grow = true, stay = true) => {
       if (!this.editing) return;
@@ -391,11 +414,13 @@ export class SheetView implements V.NodeView {
       this.point = null;
       const changed = save && inp.value !== start;
       if (changed) this.commit(p, inp.value);
+      setPending(null);
       this.focus = this.anchor = p;
       if (dr || dc) changed ? this.join(() => this.move(dr, dc, false, grow)) : this.move(dr, dc, false, grow);
       else (this.render(), stay && this.grid.focus());
     };
     this.endEdit = () => done(true);
+    if (initial) tell();
     // Excel: typing over a cell ("enter" mode) lets arrows save and move; F2 / double-click ("edit" mode) moves in the text
     let enterMode = initial !== null;
     const arrows: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
@@ -1134,7 +1159,7 @@ function el(tag: string, cls: string, text = ""): HTMLElement {
 const letter = (e: KeyboardEvent): string => /^[\x20-\x7e]$/.test(e.key) ? e.key.toLowerCase() : e.code.replace(/^Key/, "").toLowerCase();
 
 /** A key the app answers, not a text field: Ctrl+S, F5 … */
-const forApp = (e: KeyboardEvent): boolean =>
+export const forApp = (e: KeyboardEvent): boolean =>
   /^F([135-9]|1[0-2])$/.test(e.key) || ((e.ctrlKey || e.metaKey) && !e.altKey && "snopfhk".includes(letter(e)) && letter(e).length === 1);
 
 function cellOf(t: EventTarget | null): Pos | null {

@@ -115,6 +115,7 @@ function Show(): JSX.Element {
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const k = e.key;
+      if ((k === "Enter" || k === " ") && !typed.local && (e.target as Element).closest?.(SKIP)) return; // the focused button or link answers
       if (/^\d$/.test(k)) typed.set((t: string) => (t + k).slice(-4));
       else if (k === "Enter" && typed.local) {
         const to = Math.min(last, +typed.local - 1); // read before go() clears it
@@ -137,6 +138,7 @@ function Show(): JSX.Element {
     const tick = setInterval(() => setNow(Date.now()), 1000);
     let wheelAt = 0;
     const wheel = (e: WheelEvent) => {
+      if ((e.target as Element).closest?.(".jw-show-notes")) return; // long notes scroll
       if (Math.abs(e.deltaY) < 4 || Date.now() - wheelAt < 350) return; // one slide per flick
       wheelAt = Date.now();
       go((n) => n + Math.sign(e.deltaY));
@@ -152,6 +154,7 @@ function Show(): JSX.Element {
       removeEventListener("mousemove", wake);
       document.removeEventListener("fullscreenchange", fs);
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      setTimeout(() => getView()?.focus()); // when the show is off the page
     });
   });
   const cur = slides[i];
