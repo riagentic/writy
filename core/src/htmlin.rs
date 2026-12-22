@@ -287,6 +287,11 @@ pub fn import(html: &str) -> Imported {
         None => dom.children().to_vec(),
     };
     let mut c = blocks(&mut ctx, &roots, &Style::default());
+    for root in ["html", "body"] {
+        let t = dom.query_selector(root).and_then(|mut q| q.next()).and_then(|h| h.get(p)).and_then(|n| n.as_tag());
+        t.iter().for_each(|t| set_dir(&mut c, t));
+    }
+    c.iter_mut().for_each(drop_ltr);
     if let Some(m) = imp::meta_block(&[("title", title)]) {
         c.insert(0, m);
     }
@@ -331,6 +336,27 @@ fn block_attrs(t: &tl::HTMLTag) -> Attrs {
     a
 }
 
+/// `dir` of an element, on the paragraphs in it that have none of their own.
+fn set_dir(c: &mut [Node], t: &tl::HTMLTag) {
+    fn put(n: &mut Node, dir: &str) {
+        match n {
+            Node::Para { a, .. } | Node::Heading { a, .. } => drop(a.entry("dir".into()).or_insert(dir.into())),
+            n => n.kids_mut().into_iter().flatten().for_each(|k| put(k, dir)),
+        }
+    }
+    if let Some(dir) = attr(t, "dir").map(|d| d.to_lowercase()).filter(|d| d == "rtl" || d == "ltr") {
+        c.iter_mut().for_each(|n| put(n, &dir));
+    }
+}
+
+/// Left to right is what a paragraph is anyway.
+fn drop_ltr(n: &mut Node) {
+    if let Some(a) = n.attrs_mut() {
+        a.retain(|k, v| k != "dir" || v != "ltr");
+    }
+    n.kids_mut().into_iter().flatten().for_each(drop_ltr);
+}
+
 fn blocks(ctx: &mut Ctx, hs: &[NodeHandle], st: &Style) -> Vec<Node> {
     let mut out = vec![];
     let mut inline_run: Vec<NodeHandle> = vec![];
@@ -367,6 +393,7 @@ fn blocks(ctx: &mut Ctx, hs: &[NodeHandle], st: &Style) -> Vec<Node> {
             continue;
         }
         flush(ctx, &mut inline_run, &mut out);
+        let from = out.len();
         let node = h.get(ctx.p).unwrap();
         let t = node.as_tag().unwrap();
         let ks = kids(ctx, h);
@@ -508,6 +535,7 @@ fn blocks(ctx: &mut Ctx, hs: &[NodeHandle], st: &Style) -> Vec<Node> {
                 out.extend(blocks(ctx, &ks, st));
             }
         }
+        set_dir(&mut out[from..], t);
     }
     flush(ctx, &mut inline_run, &mut out);
     out

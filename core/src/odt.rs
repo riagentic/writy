@@ -19,7 +19,8 @@ struct Props {
     bg: Option<String>,
     size: Option<String>,
     font: Option<String>,
-    align: Option<String>,
+    align: Option<String>, // "end" = where the line ends: left in a right-to-left paragraph
+    rtl: Option<bool>,
     /// paragraph layout as Writy attributes: indent / first (mm), spacing (line-height factor)
     layout: Vec<(&'static str, String)>,
     page_break: bool,
@@ -100,8 +101,13 @@ fn read_styles(root: &El, into: &mut HashMap<String, Props>, lists: &mut HashMap
             if let Some(pp) = s.child("style:paragraph-properties") {
                 p.align = pp.attr("fo:text-align").and_then(|a| match a {
                     "center" => Some("center".into()),
-                    "end" | "right" => Some("right".into()),
+                    "end" | "right" => Some(a.into()),
                     "justify" => Some("justify".into()),
+                    _ => None,
+                });
+                p.rtl = pp.attr("style:writing-mode").and_then(|m| match m {
+                    "rl-tb" | "rl" => Some(true),
+                    "lr-tb" | "lr" => Some(false),
                     _ => None,
                 });
                 p.page_break = pp.attr("fo:break-before") == Some("page");
@@ -341,9 +347,13 @@ fn blocks(ctx: &mut Ctx, parent: &El, list_style: Option<&str>) -> Vec<Node> {
                     flush(&mut out, &mut quote, &mut code);
                     out.push(page_break());
                 }
+                let rtl = ch.iter().find_map(|p| p.rtl) == Some(true);
                 let mut a = Attrs::new();
                 if let Some(al) = align {
-                    a.insert("align".into(), al);
+                    a.insert("align".into(), if al != "end" { al } else { if rtl { "left" } else { "right" }.into() });
+                }
+                if rtl {
+                    a.insert("dir".into(), "rtl".into());
                 }
                 // nearest style in the chain that sets each layout property wins
                 for (k, v) in ch.iter().rev().flat_map(|p| p.layout.iter()) {

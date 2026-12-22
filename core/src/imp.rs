@@ -388,7 +388,9 @@ pub fn nest_lists(items: Vec<ListPara>) -> Vec<Node> {
             let marker = it.marker.clone();
             let mut list_items = vec![];
             let start = it.start;
-            while i < items.len() && items[i].level == level && items[i].marker == marker {
+            // a number that does not go on starts another list
+            let goes_on = |x: &ListPara, n: usize| marker == "-" || x.start == start.saturating_add(n as u64);
+            while i < items.len() && items[i].level == level && items[i].marker == marker && goes_on(&items[i], list_items.len()) {
                 let j = (i + 1..items.len()).find(|&j| items[j].level <= level).unwrap_or(items.len());
                 let mut c = vec![items[i].block.clone()];
                 c.extend(build(&items[i + 1..j], level + 1));
