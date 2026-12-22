@@ -10,6 +10,13 @@ import { doc, exportAs, newDoc, open, print, save } from "../editor/session.ts";
 import { backstage, settingsOpen } from "./state.ts";
 import { templates } from "../doc/templates.ts";
 
+const EXPORTS = [
+  ["docx", "Word", "For Microsoft Word (.docx) — needs LibreOffice"],
+  ["odt", "OpenDocument", "For LibreOffice Writer (.odt) — needs LibreOffice"],
+  ["md", "Markdown", "Simple text with marks (.md)"],
+  ["dj", "Djot", "The document's own text source (.dj)"],
+] as const;
+
 const close = () => backstage.set(false);
 const act = (f: () => unknown) => async () => {
   close();
@@ -80,14 +87,24 @@ function Menu(): JSX.Element {
       <aside class="jw-bs-side">
         <button type="button" class="jw-bs-back" aria-label="Back to document" onClick={close}>← Back</button>
         <Item icon="new" label="New blank" hint="Ctrl+N" onClick={act(() => newDoc())} />
-        <Item icon="open" label="Open…" hint="html, dj, md, docx, odt, doc, rtf, pdf, txt" onClick={act(() => open())} />
+        <Item icon="open" label="Open…" hint="Word, Excel, PDF, web page, text …" onClick={act(() => open())} />
         <Item icon="save" label="Save" hint="Ctrl+S" onClick={act(() => save())} />
         <Item icon="save" label="Save as…" hint="Ctrl+Shift+S" onClick={act(() => save(true))} />
         <Item icon="print" label="Print / PDF…" hint="Ctrl+P" onClick={act(print)} />
-        <Item icon="export" label="Export Djot (.dj)" hint="plain-text source" onClick={act(() => exportAs("dj"))} />
-        <Item icon="export" label="Export Markdown (.md)" hint="simplified" onClick={act(() => exportAs("md"))} />
-        <Item icon="export" label="Export Word (.docx)" hint="via LibreOffice" onClick={act(() => exportAs("docx"))} />
-        <Item icon="export" label="Export OpenDocument (.odt)" hint="via LibreOffice" onClick={act(() => exportAs("odt"))} />
+        <div class="jw-bs-head" id="jw-bs-export">Export a copy as</div>
+        <div class="jw-bs-kinds" role="group" aria-labelledby="jw-bs-export">
+          {EXPORTS.map(([kind, name, tip]) => (
+            <button
+              key={kind}
+              type="button"
+              aria-label={`Export ${name} (.${kind})`}
+              title={tip}
+              onClick={act(() => exportAs(kind))}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
         <span class="jw-spacer" />
         <Item icon="gear" label="Options" hint="theme, your name, view" onClick={act(() => settingsOpen.set(true))} />
       </aside>

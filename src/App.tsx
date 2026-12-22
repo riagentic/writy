@@ -12,7 +12,7 @@ import Backstage from "./ui/Backstage.tsx";
 import SourcePane from "./ui/SourcePane.tsx";
 import Slideshow, { present } from "./ui/Slideshow.tsx";
 import Preview from "./ui/Preview.tsx";
-import { backstage, findMode, hfOpen, painter, previewOpen, reviewPane, settingsOpen } from "./ui/state.ts";
+import { backstage, findMode, hfOpen, painter, previewOpen, reviewPane, searchOpen, settingsOpen } from "./ui/state.ts";
 import Settings from "./ui/Settings.tsx";
 import HeaderFooter from "./ui/HeaderFooter.tsx";
 import NavPane from "./ui/NavPane.tsx";
@@ -22,6 +22,7 @@ import { showShortcuts } from "./ui/shortcuts.ts";
 import { setZoom, zoomBy } from "./ui/zoom.ts";
 import ReviewPane from "./ui/ReviewPane.tsx";
 import FindBar from "./ui/FindBar.tsx";
+import CommandSearch from "./ui/CommandSearch.tsx";
 import { GAP, type Geometry, geometry, hfText, pages, PX } from "./ui/paper.ts";
 import { type Box, onRelayout, paginate } from "./editor/paginate.ts";
 
@@ -218,6 +219,8 @@ export default function App(): JSX.Element {
   key("f6", (e) => (e.preventDefault(), cycleRegion(1)), { ...any, mod: false, shift: false });
   key("f6", (e) => (e.preventDefault(), cycleRegion(-1)), { ...any, mod: false, shift: true });
   key("f2", (e) => (e.preventDefault(), previewOpen.set(!previewOpen.peek())), { ...any, mod: true });
+  key("p", (e) => (e.preventDefault(), searchOpen.set(true)), { ...any, mod: true, shift: true });
+  key("alt+q", (e) => (e.preventDefault(), searchOpen.set(true)), any);
   key("f5", (e) => (e.preventDefault(), present(e.shiftKey)), { ...any, mod: false });
   onMount(() => {
     addEventListener("beforeunload", beforeLeave);
@@ -255,6 +258,7 @@ export default function App(): JSX.Element {
       {settingsOpen.value ? <Settings /> : null}
       {hfOpen.value ? <HeaderFooter /> : null}
       {previewOpen.value ? <Preview /> : null}
+      {searchOpen.value ? <CommandSearch /> : null}
     </div>
   );
 }

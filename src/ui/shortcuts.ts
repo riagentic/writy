@@ -40,16 +40,17 @@ export const SHORTCUTS: [group: string, keys: string, what: string][] = [
   ["Sheet", "Tab (while typing a function)", "Complete the function name"],
   ["Sheet", "Ctrl+B / Ctrl+I", "Bold / italic cells"],
   ["Sheet", "Esc", "Leave the sheet"],
-  ["UI", "Ctrl+= / Ctrl+− / Ctrl+0", "Zoom in / out / 100%"],
-  ["UI", "Ctrl+mouse wheel", "Zoom"],
-  ["UI", "Ctrl+F1", "Collapse / expand the ribbon"],
+  ["View", "Ctrl+= / Ctrl+− / Ctrl+0", "Zoom in / out / 100%"],
+  ["View", "Ctrl+mouse wheel", "Zoom"],
+  ["View", "Ctrl+F1", "Collapse / expand the ribbon"],
   ["Document", "Ctrl+F2", "Browser preview: the saved file as a web browser shows it"],
-  ["UI", "F5 / Shift+F5", "Present from the start / from the current slide"],
+  ["View", "F5 / Shift+F5", "Present from the start / from the current slide"],
   ["Slideshow", "→ ← / click / right-click", "Next / previous slide"],
   ["Slideshow", "number + Enter", "Go to that slide"],
   ["Slideshow", "B / W", "Black / white screen"],
   ["Slideshow", "S / R", "Presenter view (notes, next slide, timer) / restart the timer"],
-  ["UI", "F1 / Ctrl+/", "This list"],
+  ["View", "Alt+Q / Ctrl+Shift+P", "Search commands"],
+  ["View", "F1 / Ctrl+/", "This list"],
 ];
 
 export function showShortcuts(): void {

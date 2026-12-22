@@ -175,7 +175,7 @@ const WORD_KEYS: Record<string, S.Command> = {
   "Mod-5": setBlockAttr("spacing", "1.5"),
 };
 
-const BLANK: X = { t: "doc", c: [{ t: "heading", level: 1, c: [] }, para([])] };
+const BLANK: X = { t: "doc", c: [para([])] };
 
 function makeState(d: M.Node): state.EditorState {
   return state.EditorState.create({

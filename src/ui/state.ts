@@ -20,3 +20,5 @@ export const painter = signal<{ marks: readonly M.Mark[]; sticky: boolean } | nu
 export const hfOpen = signal(false);
 /** Browser preview: the saved file as a web browser shows it. */
 export const previewOpen = signal(false);
+/** Command search (Alt+Q). */
+export const searchOpen = signal(false);

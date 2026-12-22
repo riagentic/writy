@@ -1,20 +1,31 @@
-// The Word-style ribbon: File · Home · Insert · Layout · Review · View.
+// The Word-style ribbon: File · Home · Insert · Document · Review · View, and a tab for what is selected.
 import type { JSX } from "aio";
 import { onCleanup, onMount, useLocal, useRef } from "aio/air";
 import { Icon } from "./icons.tsx";
 import { prefs } from "../cell/prefs.ts";
 import * as C from "../editor/commands.ts";
-import { doc, fileDisplay, getView, insertMediaFromPath, metaGet, metaSet, setFileDisplay } from "../editor/session.ts";
-import { io } from "../editor/io.ts";
-import { ask, form, toast } from "./dialog.ts";
+import { doc, fileDisplay, getView, metaGet, metaSet, save, setFileDisplay } from "../editor/session.ts";
+import { ask, form } from "./dialog.ts";
 import { addComment, cutCopy, editLink, paste, showStats, stepNote, toggleTrack } from "./actions.ts";
 import { setFormattingMarks } from "../editor/marks.ts";
 import { tracking } from "../editor/track.ts";
-import { addAtt } from "../editor/store.ts";
-import { colLetters } from "../editor/refs.ts";
-import { chartForm, editSelectedShape } from "../editor/views.ts";
-import { lastRange } from "../editor/sheetview.ts";
-import { backstage, findMode, hfOpen, painter, previewOpen, reviewPane, settingsOpen } from "./state.ts";
+import { editSelectedShape } from "../editor/views.ts";
+import {
+  attachFile,
+  docProps,
+  insertCalc,
+  insertChart,
+  insertEquation,
+  insertFootnote,
+  insertMedia,
+  insertRaw,
+  insertShape,
+  insertSheet,
+  insertTable,
+  pageSetup,
+  setAuthor,
+} from "./insert.ts";
+import { backstage, findMode, hfOpen, painter, previewOpen, reviewPane, searchOpen, settingsOpen } from "./state.ts";
 import ColorPick from "./ColorPick.tsx";
 import TablePick from "./TablePick.tsx";
 import { keepsPeek } from "./popover.ts";
@@ -41,11 +52,11 @@ const STYLES: [string, string][] = [["p", "Normal"], ["h1", "Heading 1"], ["h2",
   "code",
   "Code",
 ]];
-const TABS = ["Home", "Insert", "Document", "Review", "UI"] as const;
+const TABS = ["Home", "Insert", "Document", "Review", "View"] as const;
 /** What each tab is for — the line between the document (saved in the file) and the app (only on this computer). */
 const TAB_TIPS: Record<string, string> = {
   Document: "Document: saved in the file — how it looks everywhere (this editor, a web browser, print)",
-  UI: "UI: how this app looks and works for you — never saved in the document",
+  View: "View: how this app looks and works for you — never saved in the document",
 };
 const CTX = ["Table", "Shape", "Picture"];
 const SHAPES = [["rect", "Rectangle"], ["roundrect", "Rounded rectangle"], ["ellipse", "Oval"], ["arrow", "Arrow"], ["line", "Line"]] as const;
@@ -87,108 +98,6 @@ function Group(p: { title: string; children?: JSX.Children }): JSX.Element {
   );
 }
 
-async function insertTable() {
-  const r = await form("Custom table size", [{ key: "rows", label: "Rows", value: "3" }, { key: "cols", label: "Columns", value: "3" }]);
-  const view = v();
-  if (!r || !view) return;
-  C.insertTable(view, Math.max(1, Math.min(200, +r.rows || 3)), Math.max(1, Math.min(30, +r.cols || 3)));
-}
-
-async function insertMedia(kind: "picture" | "video") {
-  try {
-    const path = await prefs.pick(kind);
-    if (path) await insertMediaFromPath(path);
-  } catch (e) {
-    toast((e as Error).message, "error");
-  }
-}
-
-async function attachFile() {
-  const path = await prefs.pick("any");
-  const view = v();
-  if (!path || !view) return;
-  const m = await io.readMedia(path);
-  const src = addAtt(m.name, m.mime, m.b64);
-  C.insert(view, C.N.paragraph.create(null, view.state.schema.text(`📎 ${m.name}`, [C.K.link.create({ href: src })])));
-}
-
-function sheetId(): string {
-  const ids = new Set<string>();
-  v()?.state.doc.descendants((n) => {
-    if (n.type.name === "sheet") ids.add(n.attrs.id);
-    return true;
-  });
-  let i = 1;
-  while (ids.has(`Sheet${i}`)) i++;
-  return `Sheet${i}`;
-}
-
-async function insertChart() {
-  const view = v();
-  if (!view) return;
-  // the range last selected in a sheet that still exists, else the whole first sheet
-  const ids = new Set<string>();
-  view.state.doc.descendants((n) => void (n.type.name === "sheet" && ids.add(n.attrs.id)));
-  let first = ids.has(lastRange.split("!")[0]) ? lastRange : "";
-  view.state.doc.descendants((n) => {
-    if (!first && n.type.name === "sheet") {
-      first = `${n.attrs.id}!A1:${colLetters((n.attrs.rows[0]?.length ?? 2) - 1)}${n.attrs.rows.length}`;
-    }
-    return true;
-  });
-  const r = await chartForm("Insert chart", first || "Sheet1!A1:B4", "bar", "");
-  if (r) C.insert(view, C.node("chart", r));
-}
-
-async function insertCalc() {
-  const view = v();
-  if (!view) return;
-  const ref = await ask("Show the value of cell (e.g. Sheet1!D4) — it updates when the sheet changes", "Sheet1!A1");
-  if (ref) C.insert(view, C.node("calc", { ref }));
-}
-
-async function insertEquation() {
-  const view = v();
-  if (!view) return;
-  const tex = await ask("Equation (LaTeX), e.g. E = mc^2", "");
-  if (tex) C.insert(view, C.node("math", { tex }));
-}
-
-async function insertRaw() {
-  const view = v();
-  if (!view) return;
-  const html = await ask("Raw HTML block (shown as-is in the saved document)", "<div></div>", true);
-  if (html) C.insert(view, C.node("raw_block", { format: "html", text: html }));
-}
-
-async function insertFootnote() {
-  const view = v();
-  if (!view) return;
-  const t = await ask("Footnote text", "");
-  if (t !== null) C.footnote(view, t);
-}
-
-async function pageSetup() {
-  const m = metaGet();
-  const r = await form("Page setup", [
-    { key: "page", label: "Paper size", value: m.page || "A4", options: ["A4", "A5", "A3", "Letter", "Legal"] },
-    { key: "orientation", label: "Orientation", value: m.orientation || "portrait", options: ["portrait", "landscape"] },
-    { key: "margin", label: "Margins (e.g. 20mm or 25mm 20mm)", value: m.margin || "20mm" },
-  ]);
-  if (r) metaSet({ ...r, orientation: r.orientation === "portrait" ? "" : r.orientation });
-}
-
-async function docProps() {
-  const m = metaGet();
-  const r = await form("Document properties", [
-    { key: "title", label: "Title", value: m.title || "" },
-    { key: "author", label: "Author", value: m.author || prefs.author },
-    { key: "description", label: "Description", value: m.description || "" },
-    { key: "lang", label: "Language (en, de, cs …)", value: m.lang || "" },
-  ]);
-  if (r) metaSet(r);
-}
-
 const DESIGNS = [["default", "Default"], ["modern", "Modern"], ["classic", "Classic"], ["report", "Report"], ["slides", "Slides"]];
 /** Font family value for meta, with a generic fallback so the file still looks right without that font. */
 const family = (f: string) =>
@@ -213,11 +122,6 @@ function docFont(key: "font" | "headings-font", label: string, cur = ""): JSX.El
       {name && !FONTS.includes(name) ? <option value={name}>{name}</option> : null}
     </select>
   );
-}
-
-async function setAuthor() {
-  const name = await ask("Your name (used for comments and tracked changes)", prefs.author);
-  if (name !== null) prefs.setAuthor(name);
 }
 
 /** Click: paint once. Double-click: keep painting until Esc or another click on the brush. */
@@ -257,11 +161,9 @@ function Home(): JSX.Element {
           <div class="jw-row">
             <Btn icon="cut" label="Cut (Ctrl+X)" disabled={!a.sel} onClick={() => cutCopy("cut")} />
             <Btn icon="copy" label="Copy (Ctrl+C)" disabled={!a.sel} onClick={() => cutCopy("copy")} />
-            <Painter />
           </div>
           <div class="jw-row">
-            <Btn icon="undo" label="Undo (Ctrl+Z)" disabled={!a.undo} onClick={withView(C.undo)} />
-            <Btn icon="redo" label="Redo (Ctrl+Y)" disabled={!a.redo} onClick={withView(C.redo)} />
+            <Painter />
           </div>
         </div>
       </Group>
@@ -369,8 +271,10 @@ function Home(): JSX.Element {
         </div>
       </Group>
       <Group title="Editing">
-        <Btn icon="search" label="Find" onClick={() => findMode.set("find")} />
-        <Btn icon="replace" label="Replace" onClick={() => findMode.set("replace")} />
+        <div class="jw-stack">
+          <Btn icon="search" label="Find (Ctrl+F)" text="Find" onClick={() => findMode.set("find")} />
+          <Btn icon="replace" label="Replace (Ctrl+H)" text="Replace" onClick={() => findMode.set("replace")} />
+        </div>
       </Group>
     </div>
   );
@@ -381,7 +285,7 @@ function Insert(): JSX.Element {
     <div class="jw-tab-body">
       <Group title="Tables">
         <TablePick onPick={(r, c) => withView((x) => C.insertTable(x, r, c))()} onCustom={insertTable} />
-        <Btn big icon="sheet" label="Spreadsheet" onClick={withView((x) => C.insertSheet(x, sheetId()))} />
+        <Btn big icon="sheet" label="Spreadsheet" onClick={insertSheet} />
         <Btn big icon="chart" label="Chart" onClick={insertChart} />
         <Btn big icon="calc" label="Cell value" onClick={insertCalc} />
       </Group>
@@ -393,27 +297,12 @@ function Insert(): JSX.Element {
       <Group title="Shapes">
         <div class="jw-stack">
           <div class="jw-row">
-            {SHAPES.slice(0, 3).map(([k, label]) => (
-              <Btn
-                key={k}
-                icon={k}
-                label={label}
-                onClick={withView((x) => C.insert(x, C.node("shape", { kind: k })))}
-              />
-            ))}
+            {SHAPES.slice(0, 3).map(([k, label]) => <Btn key={k} icon={k} label={label} onClick={() => insertShape(k)} />)}
           </div>
           <div class="jw-row">
-            <Btn
-              icon="arrow"
-              label="Arrow"
-              onClick={withView((x) => C.insert(x, C.node("shape", { kind: "arrow", w: "50mm", h: "0mm", a: { from: "tl" } })))}
-            />
-            <Btn icon="line" label="Line" onClick={withView((x) => C.insert(x, C.node("shape", { kind: "line", w: "50mm", h: "0mm", a: { from: "tl" } })))} />
-            <Btn
-              icon="textbox"
-              label="Text box"
-              onClick={withView((x) => C.insert(x, C.node("shape", { kind: "rect", fill: "#fffbe6", stroke: "#d4b02c", text: "Text box" })))}
-            />
+            <Btn icon="arrow" label="Arrow" onClick={() => insertShape("arrow")} />
+            <Btn icon="line" label="Line" onClick={() => insertShape("line")} />
+            <Btn icon="textbox" label="Text box" onClick={() => insertShape("textbox")} />
           </div>
         </div>
       </Group>
@@ -768,8 +657,8 @@ function Review(): JSX.Element {
   );
 }
 
-/** UI tab: how THIS APP looks and works for you on this computer. Never saved in the document. */
-function UiTab(): JSX.Element {
+/** View tab: how THIS APP looks and works for you on this computer. Never saved in the document. */
+function ViewTab(): JSX.Element {
   return (
     <div class="jw-tab-body">
       <Group title="Editor view">
@@ -858,6 +747,49 @@ function UiTab(): JSX.Element {
   );
 }
 
+/** The open tab's tools. In a narrow window they scroll sideways: an arrow at each edge says that there is more. */
+function Tools(p: { children?: JSX.Children }): JSX.Element {
+  const box = useRef<HTMLDivElement | null>(null);
+  const [more, setMore] = useLocal("");
+  onMount(() => {
+    const el = box.current!;
+    const look = () => {
+      const e = el.querySelector(".jw-tab-body");
+      if (e) setMore((e.scrollLeft > 1 ? "l" : "") + (e.scrollLeft + e.clientWidth < e.scrollWidth - 1 ? "r" : ""));
+    };
+    const size = new ResizeObserver(look), tab = new MutationObserver(look); // another tab, or a tool that appeared
+    size.observe(el);
+    tab.observe(el, { childList: true, subtree: true });
+    el.addEventListener("scroll", look, { capture: true, passive: true });
+    look();
+    onCleanup(() => (size.disconnect(), tab.disconnect(), el.removeEventListener("scroll", look, { capture: true })));
+  });
+  const go = (dir: 1 | -1) => () => {
+    const e = box.current?.querySelector(".jw-tab-body");
+    e?.scrollBy({ left: dir * e.clientWidth * 0.7, behavior: "smooth" });
+  };
+  const arrow = (side: "l" | "r", label: string, dir: 1 | -1) =>
+    more.includes(side)
+      ? <button type="button" class={`jw-more ${side}`} aria-label={label} title={label} onMouseDown={keep} onClick={go(dir)}>{dir > 0 ? "›" : "‹"}</button>
+      : null;
+  return (
+    <div class="jw-tools" ref={box}>
+      {p.children}
+      {arrow("l", "Tools to the left", -1)}
+      {arrow("r", "More tools", 1)}
+    </div>
+  );
+}
+
+/** Always at hand, whatever tab is open. */
+function Quick(p: { icon: string; label: string; onClick: () => void; disabled?: boolean }): JSX.Element {
+  return (
+    <button type="button" class="jw-collapse" aria-label={p.label} title={p.label} disabled={p.disabled} onMouseDown={keep} onClick={p.onClick}>
+      <Icon name={p.icon} size={16} />
+    </button>
+  );
+}
+
 function tabKeys(e: KeyboardEvent) {
   const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]')];
   const i = all.indexOf(document.activeElement as HTMLElement);
@@ -883,6 +815,9 @@ export default function Ribbon(): JSX.Element {
   return (
     <header class="jw-ribbon" ref={root}>
       <nav class="jw-tabs" role="tablist" aria-label="Ribbon" onKeyDown={tabKeys}>
+        <Quick icon="save" label="Save (Ctrl+S)" onClick={() => save()} />
+        <Quick icon="undo" label="Undo (Ctrl+Z)" disabled={!act.undo} onClick={withView(C.undo)} />
+        <Quick icon="redo" label="Redo (Ctrl+Y)" disabled={!act.redo} onClick={withView(C.redo)} />
         <button type="button" class="jw-tab file" role="tab" tabIndex={-1} aria-label="File" onClick={() => backstage.set(true)}>File</button>
         {tabs.map((t) => (
           <button
@@ -901,7 +836,27 @@ export default function Ribbon(): JSX.Element {
             {t}
           </button>
         ))}
-        <span class="jw-title" aria-live="polite">{doc.name.value}{doc.dirty.value ? " •" : ""}</span>
+        <button
+          type="button"
+          class="jw-search"
+          aria-label="Search commands (Alt+Q)"
+          title="Find any command by name (Alt+Q or Ctrl+Shift+P)"
+          onMouseDown={keep}
+          onClick={() => searchOpen.set(true)}
+        >
+          <Icon name="search" size={14} /> <span>Search commands</span> <kbd>Alt+Q</kbd>
+        </button>
+        <span class="jw-title" aria-live="polite" title={doc.path.value || "Not saved yet"}>{doc.name.value}{doc.dirty.value ? " •" : ""}</span>
+        <button
+          type="button"
+          class="jw-collapse"
+          aria-label="Present (F5)"
+          title="Show the slides full screen (F5)"
+          onMouseDown={keep}
+          onClick={() => present()}
+        >
+          <Icon name="play" size={15} />
+        </button>
         <button
           type="button"
           class="jw-collapse"
@@ -919,21 +874,23 @@ export default function Ribbon(): JSX.Element {
           onClick={(e: MouseEvent) => prefs.ribbonMin && !keepsPeek(e.target as Element) && setTimeout(() => setPeek(false), 0)}
           onKeyDown={(e: KeyboardEvent) => prefs.ribbonMin && e.key === "Escape" && setPeek(false)}
         >
-          {cur === "Home"
-            ? <Home />
-            : cur === "Insert"
-            ? <Insert />
-            : cur === "Document"
-            ? <DocumentTab />
-            : cur === "Review"
-            ? <Review />
-            : cur === "Table"
-            ? <TableTools />
-            : cur === "Shape"
-            ? <ShapeTools />
-            : cur === "Picture"
-            ? <PictureTools />
-            : <UiTab />}
+          <Tools>
+            {cur === "Home"
+              ? <Home />
+              : cur === "Insert"
+              ? <Insert />
+              : cur === "Document"
+              ? <DocumentTab />
+              : cur === "Review"
+              ? <Review />
+              : cur === "Table"
+              ? <TableTools />
+              : cur === "Shape"
+              ? <ShapeTools />
+              : cur === "Picture"
+              ? <PictureTools />
+              : <ViewTab />}
+          </Tools>
         </div>
       )}
     </header>

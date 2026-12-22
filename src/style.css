@@ -132,7 +132,8 @@ input {
   color: var(--ui-ctx);
 }
 .jw-title {
-  margin-left: auto;
+  flex: 0 1 auto;
+  min-width: 60px;
   color: var(--ui-bar-fg);
   padding: 6px 10px;
   opacity: 0.9;
@@ -148,6 +149,32 @@ input {
   padding: 6px 6px 2px;
   min-height: 88px;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+.jw-tools {
+  position: relative;
+}
+.jw-more {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  border: 0;
+  background: var(--ui-panel);
+  color: var(--ui-fg);
+  font-size: 20px;
+  cursor: pointer;
+}
+.jw-more:hover {
+  background: var(--ui-hover);
+}
+.jw-more.l {
+  left: 0;
+  border-right: 1px solid var(--ui-line);
+}
+.jw-more.r {
+  right: 0;
+  border-left: 1px solid var(--ui-line);
 }
 .jw-group {
   display: flex;
@@ -1029,6 +1056,15 @@ textarea.jw-cell-edit {
   border-top: 1px solid var(--ui-line);
   font-size: 12px;
   color: var(--ui-muted);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .jw-status {
+    gap: 4px;
+  }
+  .jw-status input[type="range"] {
+    display: none;
+  }
 }
 .jw-spacer {
   flex: 1;
@@ -1127,6 +1163,28 @@ textarea.jw-cell-edit {
 .jw-bs-item small {
   opacity: 0.8;
   font-size: 11px;
+}
+.jw-bs-head {
+  padding: 12px 20px 4px;
+  font-size: 11px;
+  opacity: 0.8;
+}
+.jw-bs-kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 0 20px;
+}
+.jw-bs-kinds button {
+  border: 1px solid color-mix(in srgb, var(--ui-bar-fg) 35%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.jw-bs-kinds button:hover {
+  background: color-mix(in srgb, var(--ui-bar-fg) 14%, transparent);
 }
 .jw-bs-main {
   flex: 1;
@@ -1694,8 +1752,76 @@ textarea.jw-cell-edit {
   font-size: 15px;
   line-height: 1;
 }
-.jw-collapse:hover {
+.jw-collapse:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ui-bar-fg) 15%, transparent);
+}
+.jw-collapse:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* command search: the box in the title bar and the list it opens */
+.jw-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 9 280px;
+  min-width: 30px;
+  height: 24px;
+  margin: 0 auto 4px;
+  padding: 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--ui-bar-fg) 35%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ui-bar-fg) 10%, transparent);
+  color: var(--ui-bar-fg);
+  cursor: pointer;
+}
+.jw-search:hover {
+  background: color-mix(in srgb, var(--ui-bar-fg) 18%, transparent);
+}
+.jw-search kbd {
+  margin-left: auto;
+}
+.jw-search kbd,
+.jw-cmd kbd {
+  font: inherit;
+  font-size: 11.5px;
+}
+.jw-modal-back.top {
+  align-items: flex-start;
+  padding-top: 44px;
+}
+.jw-modal.jw-cmds {
+  width: min(560px, calc(100vw - 24px));
+  padding: 10px;
+}
+.jw-cmd-list {
+  max-height: min(420px, calc(100vh - 160px));
+  overflow: auto;
+  margin-top: 8px;
+}
+.jw-cmd {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.jw-cmd:hover {
+  background: var(--ui-hover);
+}
+.jw-cmd.on {
+  background: var(--ui-on);
+}
+.jw-cmd small,
+.jw-cmd kbd {
+  color: var(--ui-muted);
+}
+.jw-cmd kbd {
+  margin-left: auto;
 }
 .jw-ribbon {
   position: relative;

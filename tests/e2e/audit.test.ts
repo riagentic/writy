@@ -1151,7 +1151,7 @@ Deno.test({ name: "audit 4: review", ignore: !URL_, sanitizeResources: false, sa
   try {
     await t.step("4.5 author name is used for comments and changes", async () => {
       await load(p, "x\n");
-      await tab("UI");
+      await tab("View");
       await p.click(btn("Your name"));
       await wait(80);
       await modalInput("Ann");
@@ -1417,7 +1417,7 @@ Deno.test({ name: "audit 5: view & app", ignore: !URL_, sanitizeResources: false
 
     await t.step("5.3 navigation pane: lists headings, click jumps, follows the caret", async () => {
       await load(p, "# One\n\n" + "x\n\n".repeat(40) + "## Two\n\nend\n");
-      await tab("UI");
+      await tab("View");
       if (!(await p.eval<boolean>(`!!document.querySelector(".jw-nav")`))) await p.click(btn("Navigation"));
       await wait(150);
       assertEquals(await texts(p, ".jw-nav li button"), ["One", "Two"]);
@@ -1475,7 +1475,7 @@ Deno.test({ name: "audit 5: view & app", ignore: !URL_, sanitizeResources: false
 
     await t.step("5.4 source view: two-way sync", async () => {
       await load(p, "Hello\n");
-      await tab("UI");
+      await tab("View");
       await p.click(btn("Source"));
       await wait(400);
       assertStringIncludes(await p.eval<string>(`document.querySelector(".jw-source .cm-content").innerText`), "Hello");
@@ -1488,7 +1488,7 @@ Deno.test({ name: "audit 5: view & app", ignore: !URL_, sanitizeResources: false
       await p.type("\n\n*bold*");
       await wait(700);
       assert(await p.eval<boolean>(`!!document.querySelector(".ProseMirror strong")`), "source edit reached the page");
-      await tab("UI");
+      await tab("View");
       await p.click(btn("Source"));
     });
 
@@ -1663,6 +1663,37 @@ Deno.test({ name: "audit 5: view & app", ignore: !URL_, sanitizeResources: false
       assertEquals(await p.eval<number>(`document.querySelectorAll(".jw-modal").length`), 0, "Ctrl+F1 does not open the shortcut list");
     });
 
+    await t.step("5.14 command search: finds by another name, runs on the caret, Esc returns to the page", async () => {
+      await load(p, "Some text\n");
+      await after(p, "Some");
+      const alt = (key: string) => p.cdp("Input.dispatchKeyEvent", { type: "keyDown", key, code: `Key${key.toUpperCase()}`, modifiers: 1 });
+      await alt("q");
+      await wait(120);
+      await p.type("divider");
+      await wait(80);
+      assertEquals(await texts(p, ".jw-cmd span"), ["Horizontal line"]);
+      await p.key("Enter");
+      await wait(120);
+      assertStringIncludes(await src(p), "* * *");
+      await alt("q");
+      await wait(120);
+      await p.key("Escape");
+      await wait(80);
+      assert(await p.eval<boolean>(`!document.querySelector(".jw-cmds") && document.activeElement === jw.view().dom`), "back on the page");
+    });
+
+    await t.step("5.15 narrow window: the ribbon says there is more and scrolls to it", async () => {
+      await tab("Home");
+      await p.cdp("Emulation.setDeviceMetricsOverride", { width: 800, height: 700, deviceScaleFactor: 1, mobile: false });
+      await wait(200);
+      await p.click('[aria-label="More tools"]');
+      await wait(700);
+      assert(await p.eval<boolean>(`!!document.querySelector('[aria-label="Tools to the left"]')`), "scrolled");
+      await p.cdp("Emulation.clearDeviceMetricsOverride");
+      await wait(200);
+      assert(await p.eval<boolean>(`!document.querySelector(".jw-more")`), "no arrows when everything fits");
+    });
+
     await t.step("5.8 right-click menu: items, keyboard, table section", async () => {
       await load(p, "Some text\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");
       const menu = async (selector: string) => {
@@ -1749,6 +1780,15 @@ Deno.test({ name: "audit 6: files", ignore: !URL_, sanitizeResources: false, san
       }
       await wait(400);
       assertStringIncludes(await src(p), "=sheet");
+    });
+
+    await t.step("6.1b a new blank document starts with normal text", async () => {
+      await p.eval(`jw.saveTo(${q(`${tmp}/before.html`)})`);
+      await fileMenu();
+      await p.click('[aria-label="New blank"]');
+      await wait(300);
+      await p.type("Dear Ana");
+      assertEquals(await src(p), "Dear Ana\n");
     });
 
     await t.step("6.3 title shows unsaved changes; save clears it", async () => {
@@ -1856,7 +1896,7 @@ Deno.test({ name: "audit 7: quality", ignore: !URL_, sanitizeResources: false, s
           ["Insert", ""],
           ["Document", ""],
           ["Review", ""],
-          ["UI", ""],
+          ["View", ""],
           ["Table", `jw.caretAfter("Coffee")`],
           ["Home", `document.querySelector('[aria-label="Font colour options"]').click()`],
           ["Home", `document.querySelector('[aria-label="File"]').click()`],

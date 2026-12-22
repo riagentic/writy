@@ -1,0 +1,141 @@
+// Every command by name, for the command search (Alt+Q). `words` = other names people type for it.
+import { prefs } from "../cell/prefs.ts";
+import * as C from "../editor/commands.ts";
+import { setFormattingMarks } from "../editor/marks.ts";
+import { doc, exportAs, getView, metaGet, metaSet, newDoc, open, print, save } from "../editor/session.ts";
+import { addComment, editLink, paste, showStats, stepNote, toggleTrack } from "./actions.ts";
+import {
+  attachFile,
+  docProps,
+  insertCalc,
+  insertChart,
+  insertEquation,
+  insertFootnote,
+  insertMedia,
+  insertRaw,
+  insertShape,
+  insertSheet,
+  insertTable,
+  pageSetup,
+  setAuthor,
+} from "./insert.ts";
+import { showShortcuts } from "./shortcuts.ts";
+import { present } from "./Slideshow.tsx";
+import { findMode, hfOpen, previewOpen, reviewPane, settingsOpen } from "./state.ts";
+import { setZoom, zoomBy, zoomFit } from "./zoom.ts";
+
+export type Command = { name: string; group: string; keys?: string; words?: string; run: () => unknown };
+
+const on = (f: (v: C.View) => unknown) => () => {
+  const v = getView();
+  if (v) f(v);
+};
+const mark = (m: Parameters<typeof C.toggle>[1]) => on((v) => C.toggle(v, m));
+const align = (a: string) => on((v) => C.blockAttr(v, "align", a));
+
+export const commands = (): Command[] => [
+  { group: "File", name: "New document", keys: "Ctrl+N", words: "blank create", run: () => newDoc() },
+  { group: "File", name: "Open…", keys: "Ctrl+O", words: "import load word excel pdf", run: () => open() },
+  { group: "File", name: "Save", keys: "Ctrl+S", run: () => save() },
+  { group: "File", name: "Save as…", keys: "Ctrl+Shift+S", words: "copy rename", run: () => save(true) },
+  { group: "File", name: "Print or save as PDF…", keys: "Ctrl+P", words: "export paper", run: print },
+  { group: "File", name: "Export to Word (.docx)", words: "microsoft office", run: () => exportAs("docx") },
+  { group: "File", name: "Export to OpenDocument (.odt)", words: "libreoffice writer", run: () => exportAs("odt") },
+  { group: "File", name: "Export to Markdown (.md)", run: () => exportAs("md") },
+  { group: "File", name: "Export to Djot (.dj)", words: "source text", run: () => exportAs("dj") },
+  { group: "Edit", name: "Undo", keys: "Ctrl+Z", run: on(C.undo) },
+  { group: "Edit", name: "Redo", keys: "Ctrl+Y", run: on(C.redo) },
+  { group: "Edit", name: "Paste as plain text", keys: "Ctrl+Shift+V", words: "without formatting", run: () => paste(true) },
+  { group: "Edit", name: "Find", keys: "Ctrl+F", words: "search text", run: () => findMode.set("find") },
+  { group: "Edit", name: "Find and replace", keys: "Ctrl+H", run: () => findMode.set("replace") },
+  { group: "Format", name: "Bold", keys: "Ctrl+B", words: "strong", run: mark("strong") },
+  { group: "Format", name: "Italic", keys: "Ctrl+I", words: "emphasis", run: mark("em") },
+  { group: "Format", name: "Underline", keys: "Ctrl+U", run: mark("ins") },
+  { group: "Format", name: "Strikethrough", keys: "Ctrl+Shift+X", words: "cross out", run: mark("del") },
+  { group: "Format", name: "Superscript", keys: "Ctrl+.", words: "power", run: mark("sup") },
+  { group: "Format", name: "Subscript", keys: "Ctrl+,", run: mark("sub") },
+  { group: "Format", name: "Inline code", keys: "Ctrl+`", words: "monospace", run: mark("code") },
+  { group: "Format", name: "Clear formatting", keys: "Ctrl+Space", words: "remove reset plain", run: on(C.clearFormat) },
+  { group: "Format", name: "Normal text", keys: "Ctrl+Alt+0", words: "paragraph style body", run: on((v) => C.block(v, "p")) },
+  ...[1, 2, 3, 4].map((n) => ({
+    group: "Format",
+    name: `Heading ${n}`,
+    keys: `Ctrl+Alt+${n}`,
+    words: "title style",
+    run: on((v) => C.block(v, `h${n}`)),
+  })),
+  { group: "Format", name: "Quote", words: "blockquote citation", run: on((v) => C.block(v, "quote")) },
+  { group: "Format", name: "Code block", words: "program", run: on((v) => C.block(v, "code")) },
+  { group: "Format", name: "Bulleted list", keys: "Ctrl+Shift+8", words: "bullets points", run: on((v) => C.list(v, "bullet")) },
+  { group: "Format", name: "Numbered list", keys: "Ctrl+Shift+7", words: "numbering ordered", run: on((v) => C.list(v, "ordered")) },
+  { group: "Format", name: "Checklist", words: "todo tasks tick boxes", run: on((v) => C.list(v, "task")) },
+  { group: "Format", name: "Align left", keys: "Ctrl+L", run: align("") },
+  { group: "Format", name: "Align center", keys: "Ctrl+E", words: "centre middle", run: align("center") },
+  { group: "Format", name: "Align right", keys: "Ctrl+R", run: align("right") },
+  { group: "Format", name: "Justify", keys: "Ctrl+J", words: "align both", run: align("justify") },
+  {
+    group: "Format",
+    name: "Show formatting marks",
+    words: "pilcrow hidden characters spaces ¶",
+    run: on((v) => setFormattingMarks(v, !doc.active.peek().pilcrow)),
+  },
+  { group: "Insert", name: "Table…", words: "rows columns grid", run: insertTable },
+  { group: "Insert", name: "Spreadsheet", words: "sheet excel calc formula", run: insertSheet },
+  { group: "Insert", name: "Chart…", words: "graph diagram bar pie line", run: insertChart },
+  { group: "Insert", name: "Cell value…", words: "live number sheet", run: insertCalc },
+  { group: "Insert", name: "Picture…", words: "image photo", run: () => insertMedia("picture") },
+  { group: "Insert", name: "Video or sound…", words: "audio movie media", run: () => insertMedia("video") },
+  { group: "Insert", name: "Attach file…", words: "embed", run: attachFile },
+  { group: "Insert", name: "Text box", run: () => insertShape("textbox") },
+  { group: "Insert", name: "Rectangle", words: "shape box", run: () => insertShape("rect") },
+  { group: "Insert", name: "Rounded rectangle", words: "shape box", run: () => insertShape("roundrect") },
+  { group: "Insert", name: "Oval", words: "shape circle ellipse", run: () => insertShape("ellipse") },
+  { group: "Insert", name: "Arrow", words: "shape", run: () => insertShape("arrow") },
+  { group: "Insert", name: "Line", words: "shape", run: () => insertShape("line") },
+  { group: "Insert", name: "Link…", keys: "Ctrl+K", words: "url web address hyperlink", run: editLink },
+  { group: "Insert", name: "Footnote…", words: "reference note", run: insertFootnote },
+  { group: "Insert", name: "Equation…", words: "math formula latex", run: insertEquation },
+  { group: "Insert", name: "Table of contents", words: "toc index", run: on((v) => C.insert(v, C.node("toc"))) },
+  { group: "Insert", name: "Page break", keys: "Ctrl+Enter", words: "new page", run: on((v) => C.insert(v, C.node("page_break"))) },
+  { group: "Insert", name: "Horizontal line", words: "divider separator rule", run: on((v) => C.insert(v, C.node("horizontal_rule"))) },
+  { group: "Insert", name: "Slide", words: "presentation", run: on(C.insertSlide) },
+  { group: "Insert", name: "Speaker notes", words: "presentation", run: on(C.insertNotes) },
+  { group: "Insert", name: "Raw HTML…", words: "code embed", run: insertRaw },
+  { group: "Document", name: "Page setup…", words: "paper size margins orientation a4 letter", run: pageSetup },
+  {
+    group: "Document",
+    name: "Landscape or portrait",
+    words: "orientation rotate page",
+    run: () => metaSet({ orientation: metaGet().orientation === "landscape" ? "" : "landscape" }),
+  },
+  { group: "Document", name: "Header and footer…", words: "page numbers", run: () => hfOpen.set(true) },
+  { group: "Document", name: "Properties…", words: "title author language description", run: docProps },
+  { group: "Document", name: "Browser preview", keys: "Ctrl+F2", words: "web page html", run: () => previewOpen.set(true) },
+  { group: "Review", name: "New comment…", words: "note remark", run: addComment },
+  { group: "Review", name: "Resolve comment", run: on(C.resolveComment) },
+  { group: "Review", name: "Next comment or change", run: () => stepNote(1) },
+  { group: "Review", name: "Previous comment or change", run: () => stepNote(-1) },
+  { group: "Review", name: "Track changes on or off", keys: "Ctrl+Shift+E", words: "revisions suggestions", run: toggleTrack },
+  { group: "Review", name: "Accept all changes", run: on((v) => C.settleChanges(v, true)) },
+  { group: "Review", name: "Reject all changes", run: on((v) => C.settleChanges(v, false)) },
+  { group: "Review", name: "Reviewing pane", words: "comments list", run: () => reviewPane.set(!reviewPane.peek()) },
+  { group: "Review", name: "Word count", words: "statistics characters", run: showStats },
+  { group: "View", name: "Present from the start", keys: "F5", words: "slideshow presentation full screen", run: () => present() },
+  { group: "View", name: "Present from this slide", keys: "Shift+F5", words: "slideshow presentation", run: () => present(true) },
+  { group: "View", name: "Navigation pane", words: "outline headings", run: () => prefs.toggleNav() },
+  { group: "View", name: "Source", words: "djot code text", run: () => prefs.toggleSource() },
+  { group: "View", name: "Print layout", words: "pages", run: () => prefs.setLayout("print") },
+  { group: "View", name: "Web layout", words: "flowing page", run: () => prefs.setLayout("web") },
+  { group: "View", name: "Zoom in", keys: "Ctrl+=", words: "bigger larger", run: () => zoomBy(1) },
+  { group: "View", name: "Zoom out", keys: "Ctrl+−", words: "smaller", run: () => zoomBy(-1) },
+  { group: "View", name: "Zoom to 100%", keys: "Ctrl+0", words: "reset", run: () => setZoom(100) },
+  { group: "View", name: "Zoom to page width", words: "fit", run: () => zoomFit("width") },
+  { group: "View", name: "Zoom to whole page", words: "fit", run: () => zoomFit("page") },
+  { group: "View", name: "Dark theme", words: "night colours appearance", run: () => prefs.setDark("dark") },
+  { group: "View", name: "Light theme", words: "day colours appearance", run: () => prefs.setDark("light") },
+  { group: "View", name: "Theme like the desktop", words: "system colours appearance", run: () => prefs.setDark("auto") },
+  { group: "View", name: "Collapse or show the ribbon", keys: "Ctrl+F1", words: "toolbar hide", run: () => prefs.toggleRibbon() },
+  { group: "View", name: "Your name…", words: "author", run: setAuthor },
+  { group: "View", name: "Options", words: "settings preferences", run: () => settingsOpen.set(true) },
+  { group: "View", name: "Keyboard shortcuts", keys: "F1", words: "help keys", run: showShortcuts },
+];

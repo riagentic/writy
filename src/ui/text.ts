@@ -49,3 +49,18 @@ export function localNumber(input: string, dec = decimalSep()): string {
   const m = /^\s*([-+]?)(\d{1,3}(?:[ .  ]\d{3})+|\d+),(\d+)\s*(%?)\s*$/.exec(input);
   return m ? `${m[1]}${m[2].replace(/[ .  ]/g, "")}.${m[3]}${m[4]}` : input;
 }
+
+const fold = (s: string): string => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Items where every typed word starts a word of the name, group or other names. Matches in the name come first. */
+export function search<T extends { name: string; group: string; words?: string }>(all: T[], typed: string): T[] {
+  const want = fold(typed).split(/\s+/).filter(Boolean);
+  if (!want.length) return all;
+  const hits = (s: string) => {
+    const has = fold(s).split(/[^\p{L}\p{N}¶]+/u);
+    return want.filter((w) => has.some((h) => h.startsWith(w))).length;
+  };
+  const rank = (c: T) => (fold(c.name).startsWith(fold(typed).trim()) ? 1000 : 0) + hits(c.name);
+  return all.filter((c) => hits(`${c.name} ${c.group} ${c.words ?? ""}`) === want.length)
+    .map((c, i) => ({ c, i, r: rank(c) })).sort((a, b) => b.r - a.r || a.i - b.i).map((x) => x.c);
+}
