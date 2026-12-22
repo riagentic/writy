@@ -251,6 +251,20 @@ pub struct Cell {
     pub bg: String,
 }
 
+/// A pipe table says how a column is aligned under its header row, and nothing else about alignment.
+fn aligned_by_head(rows: &[Vec<Cell>], head: usize) -> bool {
+    let of = |r: &Vec<Cell>, i: usize| r.get(i).map(|c| c.align.clone()).unwrap_or_default();
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    (0..cols).all(|i| {
+        let want = if head > 0 { of(&rows[0], i) } else { String::new() };
+        rows.iter().all(|r| i >= r.len() || of(r, i) == want)
+    })
+}
+
+fn has_break(n: &Node) -> bool {
+    matches!(n, Node::Hard) || n.kids().iter().any(has_break)
+}
+
 /// Simple tables become Djot pipe tables; anything richer becomes `::: table`.
 pub fn table(mut rows: Vec<Vec<Cell>>, widths: Vec<String>, caption: Option<Vec<Node>>) -> Node {
     for c in rows.iter_mut().flatten().filter(|c| c.head) {
@@ -269,10 +283,11 @@ pub fn table(mut rows: Vec<Vec<Cell>>, widths: Vec<String>, caption: Option<Vec<
                     && c.bg.is_empty()
                     && c.head == (i < head)
                     && c.blocks.len() <= 1
-                    && c.blocks.iter().all(|b| matches!(b, Node::Para { a, c } if a.is_empty() && !c.iter().any(|x| matches!(x, Node::Hard)) ))
+                    && c.blocks.iter().all(|b| matches!(b, Node::Para { a, .. } if a.is_empty() && !has_break(b)))
             })
         })
-        && head <= 1;
+        && head <= 1
+        && aligned_by_head(&rows, head);
     if simple {
         let ncol = rows.iter().map(Vec::len).max().unwrap_or(0);
         let mut c: Vec<Node> = rows

@@ -10,6 +10,12 @@ struct Ctx<'a> {
     n_img: usize,
 }
 
+/// Numbers 128–159 mean the Windows characters there (`&#150;`), as in every browser.
+fn windows_1252(n: u32) -> Option<char> {
+    const HIGH: &str = "€\u{81}‚ƒ„…†‡ˆ‰Š‹Œ\u{8d}Ž\u{8f}\u{90}‘’“”•–—˜™š›œ\u{9d}žŸ";
+    if (128..160).contains(&n) { HIGH.chars().nth(n as usize - 128) } else { char::from_u32(n) }
+}
+
 pub fn decode(s: &str) -> String {
     if !s.contains('&') {
         return s.to_string();
@@ -19,49 +25,15 @@ pub fn decode(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         o.push_str(&rest[..i]);
         rest = &rest[i..];
-        let end = rest.bytes().take(12).position(|b| b == b';');
+        let end = rest.bytes().take(34).position(|b| b == b';');
         let ent = end.map(|e| &rest[1..e]);
         let ch = ent.and_then(|e| {
             if let Some(h) = e.strip_prefix("#x").or_else(|| e.strip_prefix("#X")) {
-                u32::from_str_radix(h, 16).ok().and_then(char::from_u32).map(String::from)
+                u32::from_str_radix(h, 16).ok().and_then(windows_1252).map(String::from)
             } else if let Some(d) = e.strip_prefix('#') {
-                d.parse::<u32>().ok().and_then(char::from_u32).map(String::from)
+                d.parse::<u32>().ok().and_then(windows_1252).map(String::from)
             } else {
-                Some(
-                    match e {
-                        "amp" => "&",
-                        "lt" => "<",
-                        "gt" => ">",
-                        "quot" => "\"",
-                        "apos" => "'",
-                        "nbsp" => "\u{a0}",
-                        "copy" => "©",
-                        "reg" => "®",
-                        "trade" => "™",
-                        "hellip" => "…",
-                        "mdash" => "—",
-                        "ndash" => "–",
-                        "lsquo" => "‘",
-                        "rsquo" => "’",
-                        "ldquo" => "“",
-                        "rdquo" => "”",
-                        "bull" => "•",
-                        "middot" => "·",
-                        "euro" => "€",
-                        "pound" => "£",
-                        "yen" => "¥",
-                        "deg" => "°",
-                        "times" => "×",
-                        "divide" => "÷",
-                        "laquo" => "«",
-                        "raquo" => "»",
-                        "shy" => "\u{ad}",
-                        "sect" => "§",
-                        "para" => "¶",
-                        _ => return None,
-                    }
-                    .to_string(),
-                )
+                quick_xml::escape::resolve_html5_entity(e).map(String::from)
             }
         });
         match (ch, end) {

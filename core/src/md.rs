@@ -1,7 +1,11 @@
 //! Markdown (CommonMark + GFM) ⇄ XAST. Import is structural; export is lossy
 //! (spans, divs and attributes have no Markdown form).
 use crate::ast::{Attrs, Node, merge_str};
-use crate::{imp, write::fence};
+use crate::{
+    html::cell_attrs,
+    imp,
+    write::{fence, normalize},
+};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 pub fn import(src: &str) -> Node {
@@ -201,7 +205,7 @@ fn level_num(l: HeadingLevel) -> u8 {
 // ── export ──
 
 pub fn export(doc: &Node) -> String {
-    let mut out = blocks(doc.kids());
+    let mut out = blocks(normalize(doc.clone()).kids());
     out.push('\n');
     out
 }
@@ -261,7 +265,7 @@ fn block(n: &Node) -> String {
             let rows: Vec<&Node> = c.iter().filter(|r| matches!(r, Node::Row { .. })).collect();
             let mut out = vec![];
             for (i, r) in rows.iter().enumerate() {
-                let cells: Vec<String> = r.kids().iter().map(|cl| inl(cl.kids()).replace('|', "\\|").replace('\n', " ")).collect();
+                let cells: Vec<String> = r.kids().iter().map(|cl| cell_line(&inl(cl.kids()))).collect();
                 out.push(format!("| {} |", cells.join(" | ")));
                 if i == 0 {
                     let seps: Vec<&str> = r
@@ -279,6 +283,7 @@ fn block(n: &Node) -> String {
             }
             out.join("\n")
         }
+        Node::Div { class, c, .. } if class == "table" => rich_table(c),
         Node::Div { c, .. } => blocks(c),
         Node::Code { lang, s, .. } => {
             let f = fence('`', s, 3);
@@ -294,10 +299,70 @@ fn block(n: &Node) -> String {
     }
 }
 
+/// A cell is one line.
+fn cell_line(s: &str) -> String {
+    s.replace("\\\n", "<br>").replace("\n\n", "<br>").replace('\n', " ").replace("\\|", "|").replace('|', "\\|")
+}
+
+/// `::: table` → a pipe table: merged cells leave empty ones, blocks in a cell are lines.
+fn rich_table(c: &[Node]) -> String {
+    let mut out: Vec<String> = vec![];
+    for n in c {
+        let Node::List { c: rows, .. } = n else {
+            out.push(format!("\n{}", block(n))); // caption
+            continue;
+        };
+        let mut taken: Vec<usize> = vec![]; // per column: rows a cell above still reaches into
+        for row in rows {
+            let mut cells: Vec<String> = vec![];
+            let mut seps: Vec<&str> = vec![];
+            let mut put = |text: String, sep: &'static str| {
+                cells.push(text);
+                seps.push(sep);
+            };
+            let mut next: Vec<usize> = taken.iter().map(|t| t.saturating_sub(1)).collect();
+            let mut col = 0;
+            for cell in row.kids().iter().flat_map(Node::kids) {
+                let mut kids = cell.kids().to_vec();
+                let a = cell_attrs(&mut kids);
+                let span = |k: &str| a.get(k).and_then(|v| v.parse::<usize>().ok()).unwrap_or(1).clamp(1, 1000);
+                while taken.get(col).is_some_and(|t| *t > 0) {
+                    put(String::new(), "---");
+                    col += 1;
+                }
+                let sep = match a.get("align").map(String::as_str) {
+                    Some("left") => ":---",
+                    Some("right") => "---:",
+                    Some("center") => ":---:",
+                    _ => "---",
+                };
+                for i in 0..span("colspan") {
+                    put(if i == 0 { cell_line(blocks(&kids).trim_matches('\u{a0}')) } else { String::new() }, sep);
+                }
+                next.resize(next.len().max(col + span("colspan")), 0);
+                next[col..col + span("colspan")].fill(span("rowspan") - 1);
+                col += span("colspan");
+            }
+            taken = next;
+            out.push(format!("| {} |", cells.join(" | ")));
+            // under the first row; the row after it knows better how its column is aligned
+            let line = format!("| {} |", seps.join(" | "));
+            match out.len() {
+                1 => out.push(line),
+                3 => out[1] = line,
+                _ => {}
+            }
+        }
+    }
+    out.join("\n")
+}
+
 fn esc(s: &str) -> String {
     let mut o = String::new();
-    for c in s.chars() {
-        if "\\`*_[]<>#|".contains(c) {
+    let twice = |c: char| "~$^".contains(c) && s.matches(c).nth(1).is_some(); // one alone opens nothing
+    let entity = |rest: &str| rest.split_once(';').is_some_and(|(e, _)| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric() || c == '#'));
+    for (i, c) in s.char_indices() {
+        if "\\`*_[]<>#|".contains(c) || twice(c) || c == '&' && entity(&s[i + 1..]) {
             o.push('\\');
         }
         o.push(c);

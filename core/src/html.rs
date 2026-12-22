@@ -1039,7 +1039,7 @@ fn strip(a: &Attrs, keys: &[&str]) -> Attrs {
 }
 
 /// Leading empty span with cell keys → cell attributes (removed from content).
-fn cell_attrs(kids: &mut [Node]) -> Attrs {
+pub(crate) fn cell_attrs(kids: &mut [Node]) -> Attrs {
     if let Some(Node::Para { c, .. }) = kids.first_mut()
         && let Some(Node::Span { a, c: sc }) = c.first()
         && sc.is_empty()

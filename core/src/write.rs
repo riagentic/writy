@@ -2,6 +2,7 @@
 //! re-parsed and, if it does not round-trip, rewritten in safe mode
 //! (braced delimiters + every ASCII punctuation escaped).
 use crate::ast::{Attrs, Node, merge_str};
+use crate::imp::{self, Cell};
 use crate::parse::parse;
 
 /// Paragraph text is re-wrapped at this width (source readability in text editors).
@@ -126,7 +127,12 @@ pub fn normalize(mut n: Node) -> Node {
             }
         }
         Node::Item { c, .. } if matches!(c.as_slice(), [Node::Para { a, c }] if a.is_empty() && c.is_empty()) => c.clear(),
-        Node::Table { c, .. } => c.sort_by_key(|k| !matches!(k, Node::Caption { .. })), // caption first, rows in order
+        Node::Table { a, c } => {
+            if let Some(t) = rich(a, c) {
+                return normalize(t);
+            }
+            c.sort_by_key(|k| !matches!(k, Node::Caption { .. })); // caption first, rows in order
+        }
         Node::Str { s } | Node::Verb { s, .. } | Node::Math { s, .. } => one_line(s),
         Node::Dl { c, .. } => {
             // a term may have several definitions; Djot pairs them, so the others get an empty term
@@ -148,6 +154,34 @@ pub fn normalize(mut n: Node) -> Node {
         _ => {}
     }
     n
+}
+
+/// A pipe table whose cells are not aligned as their header says, or that breaks lines in a cell, as `::: table`.
+fn rich(a: &Attrs, c: &[Node]) -> Option<Node> {
+    let mut caption = None;
+    let mut rows = vec![];
+    for n in c {
+        match n {
+            Node::Row { c, .. } => {
+                rows.push(c.iter().filter_map(|x| if let Node::Cell { head, align, c } = x { Some(cell(*head, align, c)) } else { None }).collect())
+            }
+            Node::Caption { c } => caption = Some(c.clone()),
+            _ => {}
+        }
+    }
+    let heads: Vec<bool> = rows.iter().map(|r: &Vec<Cell>| r.iter().all(|c| c.head)).collect();
+    if heads.iter().skip(1).any(|h| *h) || rows.iter().zip(&heads).any(|(r, h)| r.iter().any(|c| c.head != *h)) {
+        return None; // only the first row can be a header there
+    }
+    match imp::table(rows, vec![], caption) {
+        Node::Div { a: own, class, c } => Some(Node::Div { a: a.clone().into_iter().chain(own).collect(), class, c }),
+        _ => None,
+    }
+}
+
+fn cell(head: bool, align: &str, c: &[Node]) -> Cell {
+    let blocks = if c.is_empty() { vec![] } else { vec![Node::para(c.to_vec())] };
+    Cell { blocks, colspan: 1, rowspan: 1, head, align: align.into(), ..Default::default() }
 }
 
 /// Can Djot number `n` items with letters from `start`? One letter only (up to z), and not where it reads as a roman numeral.

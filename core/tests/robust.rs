@@ -279,3 +279,46 @@ fn an_xml_part_has_a_size_limit() {
     let big = "<a/>".repeat(xcore::imp::MAX_XML / 4 + 1);
     assert!(docx::import(&docx_zip(&big, &[])).unwrap_err().contains("larger than 64 MB"));
 }
+
+#[test]
+fn html_character_names_and_breaks_in_cells() {
+    assert_eq!(html("<p>caf&eacute; &rarr; stra&szlig;e &#150; &#x92; &check; &CounterClockwiseContourIntegral; &nope;</p>"), "café → straße – ’ ✓ ∳ &nope;\n");
+    let t = html("<table><tr><td><b>a<br>b</b></td></tr></table>");
+    assert!(t.contains("*a\\\n"), "{t}");
+}
+
+fn odt_auto(auto: &str, body: &str) -> String {
+    let d = format!(
+        "<office:document-content><office:automatic-styles>{auto}</office:automatic-styles><office:body><office:text>{body}</office:text></office:body></office:document-content>"
+    );
+    write(&odt::import(&zip(&[("content.xml", &d)])).unwrap().doc)
+}
+
+#[test]
+fn odt_numbering_goes_on() {
+    let style = "<text:list-style style:name=\"L\"><text:list-level-style-number text:level=\"1\" style:num-format=\"1\"/></text:list-style>";
+    let list = |a: &str, items: &str| format!("<text:list text:style-name=\"L\" {a}>{items}</text:list>");
+    let item = |a: &str, t: &str| format!("<text:list-item {a}><text:p>{t}</text:p></text:list-item>");
+    let text = "<text:p>x</text:p>";
+    let body = [
+        list("xml:id=\"a\"", &(item("", "one") + &item("", "two"))),
+        text.into(),
+        list("text:continue-numbering=\"true\"", &item("", "three")),
+        text.into(),
+        list("", &item("", "one")),
+        text.into(),
+        list("text:continue-list=\"a\"", &(item("", "three") + &item("text:start-value=\"9\"", "nine"))),
+    ];
+    assert_eq!(odt_auto(style, &body.concat()), "1. one\n2. two\n\nx\n\n3. three\n\nx\n\n1. one\n\nx\n\n3. three\n\n{% %}\n9. nine\n");
+}
+
+#[test]
+fn odt_changes_and_numbered_paragraphs() {
+    let info = "<office:change-info><dc:creator>Ana</dc:creator><dc:date>2026-01-02T03:04:05</dc:date></office:change-info>";
+    let body = format!(
+        "<text:tracked-changes><text:changed-region text:id=\"c1\"><text:deletion>{info}<text:p>GONE</text:p><text:p>too</text:p></text:deletion></text:changed-region><text:changed-region text:id=\"c2\"><text:insertion>{info}</text:insertion></text:changed-region></text:tracked-changes>\
+         <text:p>a<text:change text:change-id=\"c1\"/>b<text:change-start text:change-id=\"c2\"/>NEW</text:p><text:p>more<text:change-end text:change-id=\"c2\"/> old</text:p>\
+         <text:numbered-paragraph><text:p>numbered</text:p></text:numbered-paragraph>"
+    );
+    assert_eq!(odt_dj(&body), "a{-GONE too-}{at=2026-01-02 by=Ana}b{+NEW+}{at=2026-01-02 by=Ana}\n\n{+more+}{at=2026-01-02 by=Ana} old\n\nnumbered\n");
+}

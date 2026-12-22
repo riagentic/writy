@@ -36,9 +36,12 @@ struct Ctx {
     att_of: HashMap<String, String>,
     notes: Vec<Node>,
     note_n: usize,
-    comments: Vec<(String, Attrs)>, // open comment ranges (office:name)
-    ranges: HashSet<String>,        // names of comments that have an end; the others mark a point
-    point: Option<Attrs>,           // point comment waiting for its text
+    comments: Vec<(String, Attrs)>,                // open comment ranges (office:name)
+    ranges: HashSet<String>,                       // names of comments that have an end; the others mark a point
+    point: Option<Attrs>,                          // point comment waiting for its text
+    changes: HashMap<String, (Attrs, Option<El>)>, // tracked change → by / at, and the text of a deletion
+    inserted: Vec<String>,                         // insertions that go on here
+    ends: HashMap<String, u64>,                    // list, by its id and its style → the number after its last
     def_font: Option<String>,
     def_size: Option<String>,
 }
@@ -195,6 +198,11 @@ impl Ctx {
         }
         s
     }
+    /// `st` inside a tracked insertion.
+    fn tracked(&self, st: &Style) -> Style {
+        let by = self.inserted.last().and_then(|id| self.changes.get(id)).map(|c| c.0.clone());
+        Style { ins: by.or(st.ins.clone()), ..st.clone() }
+    }
     fn media(&mut self, href: &str) -> Option<String> {
         if let Some(n) = self.att_of.get(href) {
             return Some(n.clone());
@@ -205,6 +213,21 @@ impl Ctx {
         self.att_of.insert(href.into(), name.clone());
         Some(name)
     }
+}
+
+/// Who changed what and when (`text:tracked-changes`); changes of formatting are left out.
+fn changes(content: &El) -> HashMap<String, (Attrs, Option<El>)> {
+    let mut regions = vec![];
+    content.find_all("text:changed-region", &mut regions);
+    let of = |r: &El| {
+        let kind = r.els().find(|k| matches!(k.name.as_str(), "text:insertion" | "text:deletion"))?;
+        let info = kind.child("office:change-info");
+        let get = |tag: &str| info.and_then(|i| i.child(tag)).map(El::text).filter(|t| !t.is_empty());
+        let mut a = Attrs::from([("by".to_string(), get("dc:creator").unwrap_or_else(|| "author".into()))]);
+        a.extend(get("dc:date").map(|d| ("at".to_string(), d.chars().take(10).collect())));
+        Some((r.attr("text:id").or(r.attr("xml:id"))?.to_string(), (a, (kind.name == "text:deletion").then(|| kind.clone()))))
+    };
+    regions.into_iter().filter_map(of).collect()
 }
 
 fn len_mm(v: &str) -> Option<f64> {
@@ -236,6 +259,9 @@ pub fn import(bytes: &[u8]) -> Result<Imported, String> {
         comments: vec![],
         ranges: HashSet::new(),
         point: None,
+        changes: changes(&content),
+        inserted: vec![],
+        ends: HashMap::new(),
         def_font: None,
         def_size: None,
     };
@@ -399,14 +425,15 @@ fn blocks(ctx: &mut Ctx, parent: &El, list_style: Option<&str>) -> Vec<Node> {
             "text:list" => {
                 flush(&mut out, &mut quote, &mut code);
                 let st = e.attr("text:style-name").or(list_style);
-                out.push(list(ctx, e, st, 0));
+                out.extend(list(ctx, e, st, 0));
             }
             "table:table" => {
                 flush(&mut out, &mut quote, &mut code);
                 out.push(table(ctx, e));
             }
-            n if n.starts_with("draw:") => {
-                // anchored to the page, outside any paragraph
+            "text:change-start" | "text:change-end" => change(ctx, e, &Style::default(), &mut vec![], &mut vec![]),
+            n if n.starts_with("draw:") || n == "text:change" => {
+                // anchored to the page, or a deletion, outside any paragraph
                 flush(&mut out, &mut quote, &mut code);
                 let wrapper = El { name: "#".into(), attrs: vec![], kids: vec![X::El(e.clone())] };
                 let (mut runs, mut extra) = (vec![], vec![]);
@@ -425,7 +452,8 @@ fn blocks(ctx: &mut Ctx, parent: &El, list_style: Option<&str>) -> Vec<Node> {
             | "text:object-index"
             | "text:user-index"
             | "text:alphabetical-index"
-            | "text:bibliography" => {
+            | "text:bibliography"
+            | "text:numbered-paragraph" => {
                 flush(&mut out, &mut quote, &mut code);
                 out.extend(blocks(ctx, e, list_style));
             }
@@ -455,14 +483,34 @@ fn trim(mut c: Vec<Node>) -> Vec<Node> {
     c
 }
 
-fn list(ctx: &mut Ctx, e: &El, style: Option<&str>, depth: usize) -> Node {
-    let (marker, start) = style.and_then(|s| ctx.lists.get(s)).and_then(|l| l.get(depth)).cloned().unwrap_or(("-".into(), 1));
+/// A list; an item that starts over with another number starts another one.
+fn list(ctx: &mut Ctx, e: &El, style: Option<&str>, depth: usize) -> Vec<Node> {
+    let (marker, first) = style.and_then(|s| ctx.lists.get(s)).and_then(|l| l.get(depth)).cloned().unwrap_or(("-".into(), 1));
+    let numbered = marker != "-";
+    let goes_on = match e.attr("text:continue-list") {
+        Some(id) => ctx.ends.get(id),
+        None if e.attr("text:continue-numbering") == Some("true") => style.and_then(|s| ctx.ends.get(s)),
+        None => None,
+    };
+    let mut start = goes_on.copied().filter(|_| numbered && depth == 0).unwrap_or(first);
+    let mut out = vec![];
     let mut items = vec![];
+    let close = |items: &mut Vec<Node>, start: u64, out: &mut Vec<Node>| {
+        let c = std::mem::take(items);
+        let tight = c.iter().all(|i| i.kids().len() == 1);
+        out.push(Node::List { a: Attrs::new(), marker: marker.clone(), start, task: false, tight, c });
+    };
     for it in e.els().filter(|x| x.name == "text:list-item" || x.name == "text:list-header") {
+        if let Some(v) = it.attr("text:start-value").and_then(|v| v.parse().ok()).filter(|v| numbered && *v != start.saturating_add(items.len() as u64)) {
+            if !items.is_empty() {
+                close(&mut items, start, &mut out);
+            }
+            start = v;
+        }
         let mut c = vec![];
         for k in it.els() {
             if k.name == "text:list" {
-                c.push(list(ctx, k, k.attr("text:style-name").or(style), depth + 1));
+                c.extend(list(ctx, k, k.attr("text:style-name").or(style), depth + 1));
             } else {
                 let wrapper = El { name: "#".into(), attrs: vec![], kids: vec![X::El(k.clone())] };
                 c.extend(blocks(ctx, &wrapper, style));
@@ -473,15 +521,38 @@ fn list(ctx: &mut Ctx, e: &El, style: Option<&str>, depth: usize) -> Node {
         }
         items.push(Node::Item { checked: None, c });
     }
-    let tight = items.iter().all(|i| i.kids().len() == 1);
-    Node::List { a: Attrs::new(), marker, start, task: false, tight, c: items }
+    if depth == 0 {
+        let next = start.saturating_add(items.len() as u64);
+        ctx.ends.extend([e.attr("xml:id"), style].into_iter().flatten().map(|k| (k.to_string(), next)));
+    }
+    close(&mut items, start, &mut out);
+    out
+}
+
+/// The start or end of an insertion, or the place of a deletion: its text is kept with the change.
+fn change(ctx: &mut Ctx, e: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut Vec<Node>) {
+    let id = e.attr("text:change-id").unwrap_or("");
+    match (e.name.as_str(), ctx.changes.get(id).cloned()) {
+        ("text:change-start", Some((_, None))) => ctx.inserted.push(id.into()),
+        ("text:change-end", _) => ctx.inserted.retain(|x| x != id),
+        ("text:change", Some((by, Some(gone)))) => {
+            let s = Style { del: Some(by), ..st.clone() };
+            for (i, p) in gone.els().filter(|k| k.name != "office:change-info").enumerate() {
+                if i > 0 {
+                    runs.push(Run::Text(" ".into(), s.clone()));
+                }
+                walk_runs(ctx, p, &s, runs, extra);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn walk_runs(ctx: &mut Ctx, e: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut Vec<Node>) {
     for k in &e.kids {
         let el = match k {
             X::Text(t) => {
-                let mut s = st.clone();
+                let mut s = ctx.tracked(st);
                 if let Some(c) = ctx.point.take().or_else(|| ctx.comments.last().map(|c| c.1.clone())) {
                     s.comment = Some(c);
                 }
@@ -500,7 +571,7 @@ fn walk_runs(ctx: &mut Ctx, e: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut
                 s.link = el.attr("xlink:href").map(String::from);
                 walk_runs(ctx, el, &s, runs, extra);
             }
-            "text:s" => runs.push(Run::Text(" ".repeat(el.attr("text:c").and_then(|v| v.parse().ok()).unwrap_or(1).min(1000)), st.clone())),
+            "text:s" => runs.push(Run::Text(" ".repeat(el.attr("text:c").and_then(|v| v.parse().ok()).unwrap_or(1).min(1000)), ctx.tracked(st))),
             "text:tab" => runs.push(Run::Text("\t".into(), st.clone())),
             "text:line-break" => runs.push(Run::Node(Node::Hard, st.clone())),
             "text:note" => {
@@ -551,7 +622,7 @@ fn walk_runs(ctx: &mut Ctx, e: &El, st: &Style, runs: &mut Vec<Run>, extra: &mut
                 }
             }
             "text:soft-page-break" | "text:bookmark" | "text:bookmark-start" | "text:bookmark-end" | "text:sequence-decls" => {}
-            "text:change-start" | "text:change-end" | "text:change" => {}
+            "text:change-start" | "text:change-end" | "text:change" => change(ctx, el, st, runs, extra),
             _ => walk_runs(ctx, el, st, runs, extra),
         }
     }

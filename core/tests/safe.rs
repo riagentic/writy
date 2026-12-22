@@ -463,3 +463,38 @@ fn long_input_takes_no_time() {
     assert!(h.contains("id=\"notes-6000\""));
     assert!(t.elapsed().as_secs() < 8, "{:?}", t.elapsed());
 }
+
+#[test]
+fn a_table_keeps_the_alignment_of_every_cell() {
+    let cell = |head: bool, align: &str, s: &str| Node::Cell { head, align: align.into(), c: vec![Node::str(s)] };
+    let row = |head: bool, c: Vec<Node>| Node::Row { head, c };
+    let table = |c: Vec<Node>| Node::Table { a: Attrs::from([("class".into(), "banded".into())]), c };
+    // as the header says: a pipe table
+    let plain = table(vec![row(true, vec![cell(true, "right", "Qty")]), row(false, vec![cell(false, "right", "1")])]);
+    assert!(keeps(plain).contains("|----:|"));
+    for t in [
+        table(vec![row(true, vec![cell(true, "", "Qty")]), row(false, vec![cell(false, "right", "1")])]),
+        table(vec![row(false, vec![cell(false, "", "a"), cell(false, "center", "b")]), Node::Caption { c: vec![Node::str("Cap")] }]),
+    ] {
+        let out = keeps(t.clone());
+        assert!(out.starts_with("{.banded") && out.contains("::: table\n"), "{out}");
+        let (as_is, again) = (file::render_body(&doc(vec![t]), &[]), body(&out));
+        for want in ["text-align:", "class=\""] {
+            assert_eq!(as_is.matches(want).count(), again.matches(want).count(), "{again}");
+        }
+    }
+}
+
+#[test]
+fn markdown_export_says_the_same() {
+    let word = doc(vec![Node::para(vec![Node::Strong { a: Attrs::new(), c: vec![Node::str("Bold ")] }, Node::str("next")])]);
+    assert_eq!(md::export(&word), "**Bold** next\n");
+    for s in ["type &copy; and &amp;", "costs $5 and $6 or $x$", "a ~b~ c~~d~~", "x^2^ y", "R&D; 5 & 6"] {
+        let n = doc(vec![Node::para(vec![Node::str(s)])]);
+        let m = md::export(&n);
+        assert_eq!(md::import(&m).text(), s, "{m}");
+    }
+    assert_eq!(md::export(&doc(vec![Node::para(vec![Node::str("$5 & a ~ b")])])), "$5 & a ~ b\n");
+    let t = "{head=1}\n::: table\n- - Item\n  - Price\n- - []{rowspan=2} a|b\n  - []{align=right} 1\\\n    2\n- - []{align=right} 3\n- - []{colspan=2} all\n\nCap\n:::\n";
+    assert_eq!(md::export(&parse(t)), "| Item | Price |\n| --- | ---: |\n| a\\|b | 1<br>2 |\n|  | 3 |\n| all |  |\n\nCap\n");
+}
