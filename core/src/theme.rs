@@ -237,8 +237,13 @@ pub fn css(meta: &BTreeMap<String, String>, custom: &str) -> String {
         root.push_str(&format!("--jw-desk:{c};--jw-desk-shadow:{shadow};"));
     }
     let root = if root.is_empty() { root } else { format!(":root{{{root}}}\n") };
+    let numbers = if g("slide-numbers") == "on" {
+        ".jw-page{counter-reset:slide}.jw-slide{counter-increment:slide;position:relative}.jw-slide::before{content:counter(slide);position:absolute;right:3%;bottom:3%;font-size:.7em;color:var(--muted)}\n"
+    } else {
+        ""
+    };
     let title = g("title");
     let boxes = margin_boxes("top", g("header"), title) + &margin_boxes("bottom", g("footer"), title);
     // a value must not end the style element, nor look like a script tag to a reader
-    style_text(&format!("{BASE}{}\n{root}.jw-page{{{vars}}}\n@page{{size:{w} {h};margin:{margin};{boxes}}}\n{custom}", theme_css(theme)))
+    style_text(&format!("{BASE}{}\n{root}{numbers}.jw-page{{{vars}}}\n@page{{size:{w} {h};margin:{margin};{boxes}}}\n{custom}", theme_css(theme)))
 }

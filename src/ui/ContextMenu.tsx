@@ -4,6 +4,7 @@ import { onCleanup, onMount, signal, useRef } from "aio/air";
 import * as C from "../editor/commands.ts";
 import { doc, getView } from "../editor/session.ts";
 import { addComment, cutCopy, editLink, paste, removeLink, slideBackground } from "./actions.ts";
+import { paragraphSetup } from "./insert.ts";
 import { menuFor, type MenuItem as Item } from "./menu.ts";
 
 const menu = signal<{ x: number; y: number; items: Item[] } | null>(null);
@@ -23,7 +24,7 @@ function itemsFor(): Item[] {
     { label: C.linkRange(v) ? "Edit link…" : "Link…", keys: "Ctrl+K", run: editLink },
   ];
   if (C.linkRange(v)) out.push({ label: "Remove link", run: removeLink });
-  out.push({ label: "New comment…", run: addComment });
+  out.push({ label: "New comment…", run: addComment }, { label: a.list === "ordered" ? "Paragraph and numbering…" : "Paragraph…", run: paragraphSetup });
   if (a.table) {
     out.push(
       "-",

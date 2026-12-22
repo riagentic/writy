@@ -2,6 +2,11 @@
 import type { JSX } from "aio";
 
 const P: Record<string, string> = {
+  para: "M11 6h10M11 12h10M11 18h10M5 4v16M5 4 3 7M5 4l2 3M5 20l-2-3M5 20l2-3",
+  date: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  symbol: "M5 20h4v-3a7 7 0 1 1 6 0v3h4",
+  letters: "M3 18 7.5 6 12 18M4.5 14h6M20 18v-7M20 14.5a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0z",
+  layout: "M3 5h18v14H3zM6 8h12M6 11h5v5H6zM13 11h5v5h-5z",
   textbox: "M3 5h18v14H3zM8 9h8M12 9v7",
   pilcrow: "M13 4v16M17 4v16M19 4H9.5a4.5 4.5 0 0 0 0 9H13",
   cut: "M6 6a3 3 0 1 0 0 .01M6 18a3 3 0 1 0 0 .01M8.1 7.9 20 18M8.1 16.1 20 6",

@@ -23,6 +23,7 @@ export const SHORTCUTS: [group: string, keys: string, what: string][] = [
   ["Format", "Ctrl+. / Ctrl+,", "Superscript / subscript"],
   ["Format", "Ctrl+Alt+1 … 6", "Heading 1 … 6"],
   ["Format", "Ctrl+Alt+0 / Ctrl+Shift+N", "Normal text"],
+  ["Format", "Shift+F3", "Change case: lower, UPPER, Each Word"],
   ["Format", "Ctrl+Space", "Clear formatting"],
   ["Format", "Ctrl+1 / Ctrl+5 / Ctrl+2", "Line spacing 1 / 1.5 / 2"],
   ["Format", "Ctrl+Shift+8 or Ctrl+Shift+L / Ctrl+Shift+7", "Bullets / numbering"],

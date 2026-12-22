@@ -7,7 +7,7 @@ import { getView, insertMediaFromPath, metaGet, metaSet } from "../editor/sessio
 import { enterSheet, lastRange } from "../editor/sheetview.ts";
 import { addAtt } from "../editor/store.ts";
 import { chartForm } from "../editor/views.ts";
-import { ask, form, toast } from "./dialog.ts";
+import { ask, form, pick, toast } from "./dialog.ts";
 
 const v = () => getView();
 
@@ -91,6 +91,89 @@ export async function insertFootnote() {
   const t = await ask("Footnote text", "");
   if (t !== null) C.footnote(view, t);
 }
+
+/** A length as people write it: "12", "12 pt", "1,5cm" → CSS; nothing or 0 = "". null = not a length. */
+export function lengthOf(s: string, unit: string): string | null {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(pt|mm|cm|in|px|em|%)?\s*$/i.exec(s);
+  if (!s.trim()) return "";
+  if (!m) return null;
+  return +m[1].replace(",", ".") ? m[1].replace(",", ".") + (m[2]?.toLowerCase() ?? unit) : "";
+}
+
+const NUMBERS = ["1.", "1)", "a.", "a)", "A.", "i.", "I."];
+
+/** Spacing and indents of the paragraphs selected; in a numbered list also its numbers. */
+export async function paragraphSetup() {
+  const view = v();
+  if (!view) return;
+  const a: Record<string, string> = view.state.selection.$from.parent.attrs.a ?? {};
+  const fields = [["before", "Space above", "pt"], ["after", "Space below", "pt"], ["first", "First line indent", "mm"], ["indent", "Left indent", "mm"]];
+  const no = C.numberAt(view);
+  const r = await form("Paragraph", [
+    ...fields.map(([key, label, unit]) => ({ key, label: `${label} (${unit})`, value: (a[key] ?? "").replace(new RegExp(`${unit}$`), "") })),
+    { key: "spacing", label: "Line spacing (e.g. 1.5)", value: a.spacing ?? "" },
+    ...(no
+      ? [{ key: "marker", label: "Numbers", value: no.marker, options: [...new Set([no.marker, ...NUMBERS])] }, {
+        key: "number",
+        label: "This item is number",
+        value: String(no.number),
+      }]
+      : []),
+  ]);
+  if (!r) return;
+  const bad = fields.filter(([key, , unit]) => lengthOf(r[key], unit) === null).map(([, label]) => label);
+  if (r.spacing && !/^\d+([.,]\d+)?$/.test(r.spacing.trim())) bad.push("Line spacing");
+  for (const [key, , unit] of fields) {
+    const len = lengthOf(r[key], unit);
+    if (len !== null && len !== (a[key] ?? "")) C.blockAttr(view, key, len);
+  }
+  if (!bad.includes("Line spacing") && r.spacing !== (a.spacing ?? "")) C.blockAttr(view, "spacing", r.spacing.trim().replace(",", "."));
+  if (no && (r.marker !== no.marker || +r.number !== no.number)) C.setNumber(view, r.marker, Math.max(1, Math.trunc(+r.number) || no.number));
+  if (bad.length) toast(`Not changed: ${bad.join(", ")} — write a number, like 12 or 5mm`, "error");
+}
+
+/** Today's date as text, in the document's language. */
+export async function insertDate() {
+  const view = v();
+  if (!view) return;
+  const lang = metaGet().lang || undefined, now = new Date();
+  const say = (o: Intl.DateTimeFormatOptions) => {
+    try {
+      return now.toLocaleDateString(lang, o);
+    } catch { // a language code this computer does not know
+      return now.toLocaleDateString(undefined, o);
+    }
+  };
+  const all = [
+    say({ dateStyle: "long" }),
+    say({ dateStyle: "full" }),
+    say({ dateStyle: "medium" }),
+    say({ dateStyle: "short" }),
+    now.toLocaleDateString("sv-SE"),
+  ];
+  const d = await pick("Insert today's date", [...new Set(all)].map((x) => [x, x]), true);
+  if (d) C.typeText(view, d);
+}
+
+const SYMBOLS =
+  "– — … • · § ¶ † ‡ © ® ™ € £ ¥ ¢ ° ′ ″ ‰ № × ÷ ± ≠ ≈ ≤ ≥ ∞ √ ∑ ∏ ∫ ∂ ∆ ∈ ∩ ∪ ⊂ ∀ ∃ ¬ ½ ⅓ ¼ ¾ ⅔ ← → ↑ ↓ ↔ ⇒ ⇔ ✓ ✗ ★ ☆ ♥ ☎ ✉ α β γ δ ε θ λ μ π σ τ φ ω Γ Δ Θ Λ Σ Φ Ω « » „ “ ” ‚ ‘ ’ ¿ ¡ ñ ß æ ø å ł"
+    .split(" ");
+
+export async function insertSymbol() {
+  const view = v();
+  if (!view) return;
+  const s = await pick("Insert a symbol", [...SYMBOLS.map((x): [string, string] => [x, x]), ["\u00a0", "Hard space (no line break here)"]]);
+  if (s) C.typeText(view, s);
+}
+
+export async function slideLayout() {
+  const view = v();
+  const l = view && await pick("New slide", C.SLIDES, true);
+  if (view && l) C.insertSlide(view, l);
+}
+
+/** Numbers in the corner of every slide, on or off. */
+export const slideNumbers = (): void => metaSet({ "slide-numbers": metaGet()["slide-numbers"] === "on" ? "" : "on" });
 
 export async function pageSetup() {
   const m = metaGet();

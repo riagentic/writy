@@ -106,6 +106,33 @@ export function form(title: string, fields: { key: string; label: string; value:
   });
 }
 
+/** A grid of things to pick from by mouse or arrow keys. `wide` = a few with a name, else many small ones. */
+export function pick(title: string, items: [value: string, name: string][], wide = false): Promise<string | null> {
+  return modal<string>(title, "dialog", (box, done) => {
+    const grid = h("div", `jw-pick${wide ? " wide" : ""}`);
+    const bs = items.map(([value, name]) => {
+      const b = button(wide ? name : value);
+      b.title = name;
+      b.setAttribute("aria-label", name);
+      b.onclick = () => done(value);
+      return b;
+    });
+    grid.append(...bs);
+    grid.addEventListener("keydown", (e) => {
+      const cols = bs.filter((b) => b.offsetTop === bs[0].offsetTop).length;
+      const d = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols }[e.key];
+      const i = bs.indexOf(document.activeElement as HTMLButtonElement);
+      if (d === undefined || i < 0) return;
+      e.preventDefault();
+      bs[i + d]?.focus();
+    });
+    const cancel = button("Cancel");
+    cancel.onclick = () => done(null);
+    box.append(grid, buttons(cancel));
+    return bs[0];
+  });
+}
+
 /** A message with buttons. Resolves the chosen button's value, or null on Escape. */
 export function choose<T extends string>(title: string, message: string, opts: { label: string; value: T; primary?: boolean }[]): Promise<T | null> {
   return modal<T>(title, "alertdialog", (box, done) => {

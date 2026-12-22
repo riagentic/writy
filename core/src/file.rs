@@ -180,7 +180,11 @@ fn wrap76(s: &str) -> String {
 }
 
 fn first_heading(doc: &Node) -> Option<String> {
-    doc.kids().iter().find_map(|n| if let Node::Heading { .. } = n { Some(n.text()) } else { None })
+    doc.kids().iter().find_map(|n| match n {
+        Node::Heading { .. } => Some(n.text()),
+        Node::Para { a, .. } if a.get("class").is_some_and(|c| c == "title") => Some(n.text()),
+        _ => None,
+    })
 }
 
 #[derive(serde::Serialize, Debug, Default)]

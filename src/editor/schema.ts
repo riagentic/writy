@@ -24,6 +24,8 @@ export function domAttrs(a: Attrs, extraClass = ""): Record<string, string> {
     spacing: "line-height",
     before: "margin-top",
     after: "margin-bottom",
+    cols: "columns",
+    gap: "column-gap",
     width: "width",
     height: "height",
   };

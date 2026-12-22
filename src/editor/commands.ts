@@ -2,6 +2,7 @@
 import { commands, history, schemaList, state, tables } from "../vendor/pm.js";
 import type { model as M, view as V } from "../vendor/pm.js";
 import { schema } from "./schema.ts";
+import { tracking, trackReplace } from "./track.ts";
 import { dropText, notes, settle } from "./review.ts";
 import { eachSelected, paraIndent, placeBlock, setBlockAttr, togglePlain } from "./setup.ts";
 
@@ -29,6 +30,7 @@ export function block(v: View, kind: string) {
     if (range && kind === "quote") return;
   }
   if (kind === "p") return run(v, setBlockType(N.paragraph));
+  if (kind === "title" || kind === "subtitle") return run(v, setBlockType(N.paragraph, { a: { class: kind } }));
   if (kind === "code") return run(v, setBlockType(N.code_block));
   if (kind === "quote") return run(v, wrapIn(N.blockquote));
   const m = kind.match(/^h([1-6])$/);
@@ -161,6 +163,80 @@ export function list(v: View, kind: "bullet" | "ordered" | "task") {
 export const indent = (v: View) => run(v, commands.chainCommands(sinkListItem(N.list_item), paraIndent(1)));
 export const outdent = (v: View) => run(v, commands.chainCommands(liftListItem(N.list_item), paraIndent(-1), lift));
 
+/** Type `text` at the caret, as if by hand (tracked while changes are tracked). */
+export function typeText(v: View, text: string) {
+  const { from, to } = v.state.selection;
+  const plain = () => v.state.tr.insertText(text);
+  if (!v.someProp("handleTextInput", (f) => f(v, from, to, text, plain))) v.dispatch(plain().scrollIntoView());
+  v.focus();
+}
+
+/** The next way to write `s`: lower → UPPER → Each Word → lower (Word's Shift+F3). Returns how to write any part of it. */
+export function nextCase(s: string): (part: string, before?: string) => string {
+  const low = (x: string) => x.toLowerCase(), up = (x: string) => x.toUpperCase();
+  const each = (x: string, before = "") => (before + low(x)).replace(/(^|[^\p{L}\p{N}'’])(\p{L})/gu, (_, a, b) => a + up(b)).slice(before.length);
+  if (s === low(s)) return up;
+  return s === up(s) && each(s) !== s ? each : low;
+}
+
+/** Change the case of the selection, or of the word with the caret. */
+export function changeCase(v: View) {
+  const st = v.state, { $from, empty } = st.selection;
+  let ranges = st.selection.ranges.map((r) => [r.$from.pos, r.$to.pos]);
+  if (empty) {
+    const text = $from.parent.textBetween(0, $from.parent.content.size, "", "￼"), at = $from.parentOffset;
+    const a = /[\p{L}\p{N}'’]*$/u.exec(text.slice(0, at))![0].length, b = /^[\p{L}\p{N}'’]*/u.exec(text.slice(at))![0].length;
+    ranges = [[$from.pos - a, $from.pos + b]];
+  }
+  const bits: { from: number; to: number; text: string; marks: readonly M.Mark[]; before: string }[] = [];
+  for (const [a, b] of ranges) {
+    st.doc.nodesBetween(a, b, (n, pos, up) => {
+      if (!n.isText) return;
+      const from = Math.max(a, pos), to = Math.min(b, pos + n.nodeSize), $p = st.doc.resolve(from);
+      bits.push({ from, to, text: n.text!.slice(from - pos, to - pos), marks: n.marks, before: up!.textBetween(0, $p.parentOffset, "", " ").slice(-1) });
+    });
+  }
+  const how = nextCase(bits.map((b) => b.text).join(" "));
+  const tr = st.tr;
+  for (const b of bits.reverse()) {
+    const text = how(b.text, b.before);
+    if (text === b.text) continue;
+    if (tracking()) trackReplace(tr, b.from, b.to, text, b.marks);
+    else tr.replaceWith(b.from, b.to, schema.text(text, b.marks));
+  }
+  if (!tr.docChanged) return;
+  if (!empty && !tracking() && st.selection instanceof state.TextSelection) {
+    tr.setSelection(state.TextSelection.create(tr.doc, st.selection.from, tr.mapping.map(st.selection.to)));
+  } else if (empty) tr.setSelection(state.TextSelection.near(tr.doc.resolve(Math.min(st.selection.from, tr.doc.content.size))));
+  v.dispatch(tr);
+  v.focus();
+}
+
+/** The numbered list with the caret: its look and the number of the caret's item, or null. */
+export function numberAt(v: View): { marker: string; number: number } | null {
+  const l = orderedAt(v);
+  return l && { marker: l.list.attrs.marker, number: l.list.attrs.start + l.index };
+}
+function orderedAt(v: View) {
+  const $f = v.state.selection.$from;
+  for (let d = $f.depth; d > 1; d--) {
+    if ($f.node(d - 1).type === N.ordered_list) return { list: $f.node(d - 1), pos: $f.before(d - 1), index: $f.index(d - 1), item: $f.before(d) };
+  }
+  return null;
+}
+
+/** Give the caret's item the number `n` (the list is divided there) and its list the look `marker` ("1.", "a)", "I." …). */
+export function setNumber(v: View, marker: string, n: number) {
+  const l = orderedAt(v);
+  if (!l) return;
+  const tr = v.state.tr;
+  if (l.index && n !== l.list.attrs.start + l.index) {
+    tr.split(l.item, 1).setNodeMarkup(l.item + 1, null, { ...l.list.attrs, marker, start: n });
+  } else tr.setNodeMarkup(l.pos, null, { ...l.list.attrs, marker, start: n - l.index });
+  v.dispatch(tr.scrollIntoView());
+  v.focus();
+}
+
 /** Next / previous font size on the size list (Ctrl+] / Ctrl+[). */
 export const FONT_SIZES = ["8pt", "9pt", "10pt", "11pt", "12pt", "14pt", "16pt", "18pt", "20pt", "24pt", "28pt", "36pt", "48pt", "72pt"];
 export function stepSize(v: View, dir: 1 | -1, cur: string) {
@@ -201,9 +277,23 @@ export function slideLook(v: View, bg: string, color: string) {
   v.focus();
 }
 
+/** What a new slide starts with. */
+export const SLIDES: [layout: string, name: string][] = [["text", "Title and text"], ["title", "Title only, in the middle"], ["two", "Two columns"], [
+  "blank",
+  "Blank",
+]];
+const slideBody = (layout: string): M.Node[] =>
+  layout === "title"
+    ? [node("heading", { level: 1, a: { align: "center" } }), p()]
+    : layout === "two"
+    ? [node("heading", { level: 2 }), node("div", { a: { cols: "2", gap: "2em" } }, [p(), p()])]
+    : layout === "blank"
+    ? [p()]
+    : [node("heading", { level: 2 }), p()];
+
 /** A new slide: after the current slide and its notes, else at the caret. */
-export function insertSlide(v: View) {
-  const s = node("slide", undefined, [node("heading", { level: 2 }), p()]);
+export function insertSlide(v: View, layout = "text") {
+  const s = node("slide", undefined, slideBody(layout));
   let at = slideEnd(v);
   if (at < 0) return insert(v, s);
   const next = v.state.doc.nodeAt(at);

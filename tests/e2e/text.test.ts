@@ -167,6 +167,77 @@ Deno.test({ name: "writing text", ignore: !URL_, sanitizeResources: false, sanit
       assertStringIncludes(await src(p), "secret plan");
     });
 
+    await t.step("paragraph settings, title styles, change case, date, symbol; a list numbered anew stays so in the file", async () => {
+      const run = async (name: string) => {
+        await p.key("q", 1);
+        await wait(100);
+        await p.type(name);
+        await wait(100);
+        await p.key("Enter");
+        await wait(200);
+      };
+      const fill = (label: string, v: string) =>
+        p.eval(
+          `(() => { const i = [...document.querySelectorAll(".jw-modal [aria-label]")].find((e) => e.getAttribute("aria-label").startsWith(${
+            q(label)
+          })); i.value = ${q(v)}; i.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+        );
+      const ok = () => p.eval(`document.querySelector(".jw-modal .primary").click()`);
+      await load(p, "Name\n\nhello *big* world\n\n1. one\n2. two\n3. three\n");
+      await after(p, "Name");
+      await p.click('[aria-label="Style Title"]');
+      assertStringIncludes(await src(p), "{.title}");
+      assert((await p.eval<string>("jw.html()")).includes("<title>Name</title>"), "the title names the document");
+      await select(p, "hello");
+      await run("paragraph");
+      await fill("Space above", "12");
+      await fill("First line", "1,5cm");
+      await fill("Left indent", "wide");
+      await ok();
+      await wait(100);
+      assert(/before=12pt/.test(await src(p)) && /first="1\.5cm"/.test(await src(p)) && !(await src(p)).includes("wide"), await src(p));
+      await p.eval(
+        `(() => { const v = jw.view(), T = v.state.selection.constructor; let a = 0; v.state.doc.descendants((n, pos) => { if (n.isText && n.text.startsWith("hello")) a = pos; });
+        v.dispatch(v.state.tr.setSelection(T.create(v.state.doc, a, a + 15))); v.focus(); })()`,
+      );
+      for (const want of ["HELLO *BIG* WORLD", "Hello *Big* World", "hello *big* world"]) {
+        await p.key("F3", SHIFT);
+        assertStringIncludes(await src(p), want);
+      }
+      await after(p, "two");
+      await run("paragraph");
+      await fill("Numbers", "a)");
+      await fill("This item", "5");
+      await ok();
+      await wait(100);
+      const kept = await src(p);
+      await load(p, kept);
+      assertEquals(await p.eval(`[...document.querySelectorAll(".ProseMirror ol")].map((l) => l.start + l.type + l.children.length).join()`), "111,5a2", kept);
+      await after(p, "three");
+      await run("symbol");
+      await p.eval(`[...document.querySelectorAll(".jw-pick button")].find((b) => b.textContent === "Ω").click()`);
+      await run("date");
+      await p.eval(`[...document.querySelectorAll(".jw-pick button")].at(-1).click()`);
+      assert(/threeΩ\d{4}-\d\d-\d\d/.test(await src(p)), await src(p));
+    });
+
+    await t.step("slides: layouts, and numbers in the editor, the file and the show", async () => {
+      await load(p, "::: slide\n## One\n:::\n");
+      await after(p, "One");
+      await p.click('[aria-label="Insert tab"]');
+      await p.click('[aria-label="Slide with a layout"]');
+      await p.eval(`[...document.querySelectorAll(".jw-pick button")].find((b) => b.textContent === "Two columns").click()`);
+      await wait(200);
+      assertEquals(await p.eval(`getComputedStyle(document.querySelectorAll(".ProseMirror .jw-slide")[1].querySelector(".jw-div")).columnCount`), "2");
+      await p.click('[aria-label="Document tab"]');
+      await p.click('[aria-label="Slide numbers"]');
+      await wait(300);
+      assertStringIncludes(await src(p), "slide-numbers: on");
+      assertStringIncludes(await p.eval<string>(`getComputedStyle(document.querySelector(".ProseMirror .jw-slide"), "::before").content`), "counter(slide)");
+      assertStringIncludes(await p.eval<string>("jw.html()"), "content:counter(slide)");
+      await p.click('[aria-label="Home tab"]');
+    });
+
     await t.step("a long paragraph goes on on the next page; the saved file breaks it at the same line", async () => {
       const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(" ");
       await load(p, `${words(60)}\n\n${words(2600)}\n\nEnd.\n`);

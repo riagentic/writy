@@ -311,11 +311,13 @@ input {
 }
 .jw-styles {
   display: grid;
-  grid-template-columns: repeat(4, 92px);
+  grid-template-columns: repeat(5, 72px);
   grid-auto-rows: 30px;
   gap: 3px;
 }
 .jw-style {
+  padding: 0 2px;
+  font-size: 12.5px;
   border: 1px solid var(--ui-line);
   background: var(--ui-panel);
   border-radius: 4px;
@@ -331,9 +333,37 @@ input {
   background: var(--ui-on);
   border-color: var(--ui-accent);
 }
+.jw-style.s-title {
+  font-weight: 700;
+  font-size: 17px;
+}
+.jw-style.s-subtitle {
+  color: var(--ui-muted);
+}
+.jw-pick {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 4px;
+  width: min(480px, 80vw);
+  max-height: 60vh;
+  overflow: auto;
+}
+.jw-pick button {
+  height: 34px;
+  padding: 0;
+  font-size: 17px;
+}
+.jw-pick.wide {
+  grid-template-columns: 1fr 1fr;
+  width: min(420px, 80vw);
+}
+.jw-pick.wide button {
+  font-size: 13px;
+}
 .jw-style.s-h1 {
   font-weight: 700;
-  font-size: 15px;
+  font-size: 13px;
+  letter-spacing: -0.02em;
 }
 .jw-style.s-h2 {
   font-weight: 700;

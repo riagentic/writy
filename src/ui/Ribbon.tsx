@@ -16,15 +16,20 @@ import {
   docProps,
   insertCalc,
   insertChart,
+  insertDate,
   insertEquation,
   insertFootnote,
   insertMedia,
   insertRaw,
   insertShape,
   insertSheet,
+  insertSymbol,
   insertTable,
   pageSetup,
+  paragraphSetup,
   setAuthor,
+  slideLayout,
+  slideNumbers,
 } from "./insert.ts";
 import { backstage, findMode, hfOpen, painter, previewOpen, reviewPane, searchOpen, settingsOpen } from "./state.ts";
 import ColorPick from "./ColorPick.tsx";
@@ -49,10 +54,20 @@ const FONTS = [
   "Courier New",
 ];
 const SIZES = C.FONT_SIZES;
-const STYLES: [string, string][] = [["p", "Normal"], ["h1", "Heading 1"], ["h2", "Heading 2"], ["h3", "Heading 3"], ["h4", "Heading 4"], ["quote", "Quote"], [
-  "code",
-  "Code",
-]];
+const STYLES: [string, string][] = [
+  ["p", "Normal"],
+  ["title", "Title"],
+  ["subtitle", "Subtitle"],
+  ["h1", "Heading 1"],
+  ["h2", "Heading 2"],
+  ["h3", "Heading 3"],
+  ["h4", "Heading 4"],
+  ["quote", "Quote"],
+  [
+    "code",
+    "Code",
+  ],
+];
 const TABS = ["Home", "Insert", "Document", "Review", "View"] as const;
 /** What each tab is for — the line between the document (saved in the file) and the app (only on this computer). */
 const TAB_TIPS: Record<string, string> = {
@@ -210,6 +225,7 @@ function Home(): JSX.Element {
             <ColorPick kind="bg" />
             <ColorPick kind="color" />
             <Btn icon="code" label="Inline code (Ctrl+`)" on={m.code} onClick={withView((x) => C.toggle(x, "code"))} />
+            <Btn icon="letters" label="Change case (Shift+F3)" tip="Change case (Shift+F3): lower, UPPER, Each Word" onClick={withView(C.changeCase)} />
             <Btn icon="eraser" label="Clear formatting" onClick={withView(C.clearFormat)} />
           </div>
         </div>
@@ -251,6 +267,7 @@ function Home(): JSX.Element {
               <option value="1.5">1.5</option>
               <option value="2">2.0</option>
             </select>
+            <Btn icon="para" label="Paragraph settings" tip="Paragraph: space above and below, indents, list numbers" onClick={paragraphSetup} />
           </div>
         </div>
       </Group>
@@ -315,6 +332,8 @@ function Insert(): JSX.Element {
           <Btn icon="code" label="Code block" text="Code" onClick={withView((x) => C.block(x, "code"))} />
           <Btn icon="quote" label="Quote" text="Quote" onClick={withView((x) => C.block(x, "quote"))} />
           <Btn icon="raw" label="Raw HTML" text="HTML" onClick={insertRaw} />
+          <Btn icon="date" label="Date" text="Date" onClick={insertDate} />
+          <Btn icon="symbol" label="Symbol" text="Symbol" onClick={insertSymbol} />
         </div>
       </Group>
       <Group title="Pages">
@@ -326,8 +345,9 @@ function Insert(): JSX.Element {
             icon="slide"
             label="Slide"
             text="Slide"
-            onClick={withView(C.insertSlide)}
+            onClick={withView((x) => C.insertSlide(x))}
           />
+          <Btn icon="layout" label="Slide with a layout" text="Layouts" onClick={slideLayout} />
           <Btn icon="notes" label="Speaker notes (shown only in the presenter view)" text="Notes" onClick={withView(C.insertNotes)} />
         </div>
       </Group>
@@ -733,6 +753,16 @@ function DocumentTab(): JSX.Element {
       </Group>
       <Group title="Header & footer">
         <Btn big icon="header" label="Header / Footer" onClick={() => hfOpen.set(true)} />
+      </Group>
+      <Group title="Slides">
+        <Btn
+          big
+          icon="slide"
+          label="Slide numbers"
+          tip="Show its number in the corner of every slide"
+          on={m["slide-numbers"] === "on"}
+          onClick={slideNumbers}
+        />
       </Group>
       <Group title="In a browser">
         <div class="jw-stack">

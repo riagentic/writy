@@ -142,7 +142,7 @@ Four independent audits plus hands-on use. Order: what loses work first, then wh
 | 12 | 🐞 Undo took back the typing along with the autoformat                                        | ✅     |
 | 13 | 🐞 Find missed curly quotes and hard spaces                                                   | ✅     |
 | 14 | 🐞 Lists, titles, underline and strikethrough lost in a paste from Word / Google Docs         | ✅     |
-| 15 | 🐞 Track changes: paste, cut, Ctrl+Backspace and Replace all were not tracked                           | ✅     |
+| 15 | 🐞 Track changes: paste, cut, Ctrl+Backspace and Replace all were not tracked                 | ✅     |
 | 16 | 🐞 Copied text lost its line breaks, equations and sheets; copied HTML held the comments      | ✅     |
 | 17 | 🐞 Formatting marks (¶) made a long document unusable (4 s per key)                           | ✅     |
 | 18 | Enter after a ticked task; quote on / off; Arabic and Hebrew; delete from above into a table  | ✅     |
@@ -151,10 +151,10 @@ Four independent audits plus hands-on use. Order: what loses work first, then wh
 
 | # | Item                                                                 | Status |
 | - | -------------------------------------------------------------------- | ------ |
-| 1 | Spacing before / after, first-line indent; Title and Subtitle styles | ⬜     |
-| 2 | Change case (Shift+F3), insert date, symbol picker                   | ⬜     |
-| 3 | List styles, restart numbering                                       | ⬜     |
-| 4 | Slide numbers, slide layouts                                         | ⬜     |
+| 1 | Spacing before / after, first-line indent; Title and Subtitle styles | ✅     |
+| 2 | Change case (Shift+F3), insert date, symbol picker                   | ✅     |
+| 3 | List styles, restart numbering                                       | ✅     |
+| 4 | Slide numbers, slide layouts                                         | ✅     |
 
 ### 7e — work that must not get lost
 

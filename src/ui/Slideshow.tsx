@@ -180,7 +180,7 @@ function Show(): JSX.Element {
       onContextMenu={(e: MouseEvent) => (e.preventDefault(), go((n) => n - 1))}
     >
       <style>{css}</style>
-      <div class="jw-show-stage jw-page" ref={stage}>
+      <div class="jw-show-stage jw-page" ref={stage} style={{ counterReset: `slide ${i}` }}>
         {cur
           ? <section class="jw-slide" dangerouslySetInnerHTML={{ __html: cur.html }} />
           : slides.length
@@ -200,7 +200,7 @@ function Show(): JSX.Element {
               <span class="muted">{new Date(now).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
             </div>
             <div class="jw-show-label">Next</div>
-            <div class="jw-show-next jw-page">
+            <div class="jw-show-next jw-page" style={{ counterReset: `slide ${i + 1}` }}>
               {next ? <section class="jw-slide" dangerouslySetInnerHTML={{ __html: next.html }} /> : <p class="muted">End of the show</p>}
             </div>
             <div class="jw-show-label">Notes</div>

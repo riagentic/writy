@@ -10,7 +10,7 @@ import { type Att, para, str, walk, type X } from "../doc/xast.ts";
 import { schema } from "./schema.ts";
 import { fromPM, toPM } from "./convert.ts";
 import { isPlain, plugins, setBlockAttr } from "./setup.ts";
-import { clearFormat, list, notesFollow } from "./commands.ts";
+import { changeCase, clearFormat, list, notesFollow } from "./commands.ts";
 import { formattingMarks, marksPlugin } from "./marks.ts";
 import { slideFitPlugin } from "./slidefit.ts";
 import { nodeViews, shapeKeys } from "./views.ts";
@@ -234,6 +234,7 @@ const WORD_KEYS: Record<string, S.Command> = {
   "Mod-Space": (_s, _d, v) => (v && clearFormat(v), true), // Ctrl+Space: plain text again
   "Mod-Shift-n": (s, d) => commands.setBlockType(schema.nodes.paragraph)(s, d) || true,
   "Mod-Shift-l": (_s, _d, v) => (v && list(v, "bullet"), true),
+  "Shift-F3": (_s, _d, v) => (v && changeCase(v), true),
   "Mod-1": setBlockAttr("spacing", "1"),
   "Mod-2": setBlockAttr("spacing", "2"),
   "Mod-5": setBlockAttr("spacing", "1.5"),
@@ -359,7 +360,13 @@ function activeOf(s: state.EditorState): Active {
     {} as Record<string, string>,
   );
   const p = $from.parent;
-  let block = p.type.name === "heading" ? `h${p.attrs.level}` : p.type.name === "code_block" ? "code" : "p";
+  let block = p.type.name === "heading"
+    ? `h${p.attrs.level}`
+    : p.type.name === "code_block"
+    ? "code"
+    : /^(sub)?title$/.test(p.attrs.a?.class)
+    ? p.attrs.a.class
+    : "p";
   let list: Active["list"] = "";
   let table = false;
   for (let d = $from.depth; d > 0; d--) {
@@ -999,7 +1006,7 @@ function tickBox(v: V.EditorView, e: MouseEvent): boolean {
 }
 
 function firstHeading(d: M.Node): string {
-  for (let i = 0; i < d.childCount; i++) if (d.child(i).type.name === "heading") return d.child(i).textContent;
+  for (let i = 0; i < d.childCount; i++) if (d.child(i).type.name === "heading" || d.child(i).attrs.a?.class === "title") return d.child(i).textContent;
   return "";
 }
 
