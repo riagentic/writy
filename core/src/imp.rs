@@ -376,6 +376,7 @@ pub struct ListPara {
     pub level: usize,
     pub marker: String, // "-" or "1." "a." "i." …
     pub start: u64,
+    pub checked: Option<bool>,
     pub block: Node,
 }
 
@@ -404,16 +405,18 @@ pub fn nest_lists(items: Vec<ListPara>) -> Vec<Node> {
             let mut list_items = vec![];
             let start = it.start;
             // a number that does not go on starts another list
-            let goes_on = |x: &ListPara, n: usize| marker == "-" || x.start == start.saturating_add(n as u64);
+            let task = it.checked.is_some();
+            let goes_on = |x: &ListPara, n: usize| x.checked.is_some() == task && (marker == "-" || x.start == start.saturating_add(n as u64));
             while i < items.len() && items[i].level == level && items[i].marker == marker && goes_on(&items[i], list_items.len()) {
                 let j = (i + 1..items.len()).find(|&j| items[j].level <= level).unwrap_or(items.len());
+                let checked = items[i].checked;
                 let mut c = vec![items[i].block.clone()];
                 c.extend(build(&items[i + 1..j], level + 1));
-                list_items.push(Node::Item { checked: None, c });
+                list_items.push(Node::Item { checked, c });
                 i = j;
             }
             let tight = list_items.iter().all(|x| x.kids().len() == 1);
-            out.push(Node::List { a: Attrs::new(), marker, start, task: false, tight, c: list_items });
+            out.push(Node::List { a: Attrs::new(), marker, start, task, tight, c: list_items });
         }
         out
     }

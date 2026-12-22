@@ -138,8 +138,20 @@ impl Ctx {
     /// The look of normal text belongs to the theme here, so these styles give no fonts, sizes and distances of their own.
     fn is_body(&self, s: &StyleInfo) -> bool {
         let n = s.name.to_lowercase();
-        matches!(n.as_str(), "normal" | "body text" | "text body" | "default paragraph style")
-            || self.styles.get(&self.def_style).is_some_and(|d| d.name == s.name)
+        const BODY: &[&str] = &[
+            "normal",
+            "body text",
+            "text body",
+            "default paragraph style",
+            "list paragraph",
+            "table text",
+            "table contents",
+            "table paragraph",
+            "caption",
+            "footnote text",
+            "endnote text",
+        ];
+        BODY.contains(&n.as_str()) || self.styles.get(&self.def_style).is_some_and(|d| d.name == s.name)
     }
 
     /// Character formatting a paragraph style gives its text.
@@ -615,6 +627,15 @@ fn blocks(ctx: &mut Ctx, parent: &El) -> Vec<Node> {
         }
     }
     flush(&mut pend, &mut out);
+    // Word wants a paragraph after a last table
+    let blank = |n: &Node| matches!(n, Node::Para { a, c } if a.is_empty() && matches!(c.as_slice(), [Node::Str { s }] if s == "\u{a0}"));
+    let table = |n: &Node| matches!(n, Node::Table { .. }) || matches!(n, Node::Div { class, .. } if class == "table");
+    if let [.., t, last] = out.as_slice()
+        && table(t)
+        && blank(last)
+    {
+        out.pop();
+    }
     out
 }
 
@@ -638,6 +659,9 @@ fn paragraph(ctx: &mut Ctx, e: &El, pend: &mut Pending, out: &mut Vec<Node>) {
     let mut a = align(&ctx.sources(ppr, &style));
     if list.is_none() {
         ctx.layout(ppr, &style, themed, &mut a); // lists get their indent from the list itself
+    }
+    if let Some(f) = ppr.and_then(|p| p.val("w:shd", "w:fill")).filter(|f| *f != "auto" && *f != "FFFFFF") {
+        a.insert("bg".into(), format!("#{}", f.to_lowercase()));
     }
     if let Some(c) = class {
         a.insert("class".into(), c.into());
@@ -671,7 +695,8 @@ fn paragraph(ctx: &mut Ctx, e: &El, pend: &mut Pending, out: &mut Vec<Node>) {
         } else if let Some((num, lvl)) = list.take() {
             let lvl = lvl.min(8); // Word has nine levels
             let (marker, start) = ctx.marker(&num, lvl);
-            let item = ListPara { level: lvl, marker, start, block: para_or_nbsp(a.clone(), inl) };
+            let (checked, inl) = if marker == "-" { checkbox(inl) } else { (None, inl) };
+            let item = ListPara { level: lvl, marker, start, checked, block: para_or_nbsp(a.clone(), inl) };
             if let Pending::List(v) = pend {
                 v.push(item);
             } else {
@@ -703,6 +728,20 @@ fn paragraph(ctx: &mut Ctx, e: &El, pend: &mut Pending, out: &mut Vec<Node>) {
         flush(pend, out);
         new_page(out);
     }
+}
+
+/// An item that starts with a box is one of a checklist.
+fn checkbox(mut c: Vec<Node>) -> (Option<bool>, Vec<Node>) {
+    let Some(Node::Str { s }) = c.first_mut() else {
+        return (None, c);
+    };
+    let checked = match s.chars().next() {
+        Some('☐') => false,
+        Some('☑' | '☒') => true,
+        _ => return (None, c),
+    };
+    *s = s.chars().skip(1).collect::<String>().trim_start().to_string();
+    (Some(checked), trim_inl(c))
 }
 
 fn is_break(r: &Run) -> bool {
@@ -1173,7 +1212,9 @@ fn table(ctx: &mut Ctx, t: &El) -> Node {
     let grid: Vec<f64> =
         t.child("w:tblGrid").map(|g| g.children("w:gridCol").filter_map(|c| c.attr("w:w").and_then(|v| v.parse().ok())).collect()).unwrap_or_default();
     let total: f64 = grid.iter().sum();
-    let widths: Vec<String> = if grid.len() > 1 && total > 0.0 { grid.iter().map(|w| format!("{:.0}%", w / total * 100.0)).collect() } else { vec![] };
+    let equal = grid.iter().all(|w| (w * grid.len() as f64 / total - 1.0).abs() < 0.02); // says nothing
+    let widths: Vec<String> =
+        if grid.len() > 1 && total > 0.0 && !equal { grid.iter().map(|w| format!("{:.0}%", w / total * 100.0)).collect() } else { vec![] };
     // rows of (grid column, cell)
     let mut rows: Vec<Vec<(usize, Cell, bool)>> = vec![]; // bool = vMerge continue
     for tr in unwrapped(t, "w:tr") {

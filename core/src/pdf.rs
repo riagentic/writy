@@ -477,7 +477,7 @@ pub fn import(xml_text: &str, images: &HashMap<String, String>) -> Result<Import
                         }
                     };
                     let c = inl(&para_runs(&ls, skip));
-                    list.push(ListPara { level: lvl, marker: m, start, block: Node::Para { a: Attrs::new(), c } });
+                    list.push(ListPara { level: lvl, marker: m, start, checked: None, block: Node::Para { a: Attrs::new(), c } });
                     continue;
                 }
                 flush(&mut list, &mut list_left, &mut out);

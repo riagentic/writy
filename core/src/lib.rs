@@ -1,6 +1,7 @@
 //! Writy core: pure functions over the document tree, exported to JS as JSON-in/JSON-out.
 pub mod ast;
 pub mod docx;
+pub mod docxout;
 pub mod file;
 pub mod hl;
 pub mod html;
@@ -119,6 +120,12 @@ pub fn md_export(ast: &str) -> Result<String, JsValue> {
 #[wasm_bindgen]
 pub fn docx_import(bytes: &[u8]) -> Result<String, JsValue> {
     out(&docx::import(bytes).map_err(js)?)
+}
+
+/// Document tree + attachments → DOCX bytes.
+#[wasm_bindgen]
+pub fn docx_export(ast: &str, attachments: &str) -> Result<Vec<u8>, JsValue> {
+    docxout::export(doc(ast)?, &atts(attachments)?).map_err(js)
 }
 
 /// ODT bytes → { doc, atts }.

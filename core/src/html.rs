@@ -1054,7 +1054,7 @@ pub(crate) fn cell_attrs(kids: &mut [Node]) -> Attrs {
     Attrs::new()
 }
 
-fn parse_range(r: &str) -> Option<(usize, usize, usize, usize)> {
+pub(crate) fn parse_range(r: &str) -> Option<(usize, usize, usize, usize)> {
     let (a, b) = r.split_once(':')?;
     let p = |x: &str| -> Option<(usize, usize)> {
         let x = x.replace('$', "");
@@ -1068,7 +1068,7 @@ fn parse_range(r: &str) -> Option<(usize, usize, usize, usize)> {
     Some((r0.min(r1), c0.min(c1), r0.max(r1), c0.max(c1)))
 }
 
-fn emoji(s: &str) -> Option<&'static str> {
+pub(crate) fn emoji(s: &str) -> Option<&'static str> {
     Some(match s {
         "smile" => "😄",
         "+1" | "thumbsup" => "👍",
