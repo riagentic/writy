@@ -445,3 +445,21 @@ fn a_picture_in_any_caption_paragraph_stays() {
     let html = file::build(parse("::: table\n- - x\n\n![](#att:p.png)\n\ncaption\n:::\n"), &[att]);
     assert_eq!(file::read(&html).atts.len(), 1);
 }
+
+#[test]
+fn an_attachment_cannot_hold_markup() {
+    let att = Att { name: "a.bin".into(), mime: "x".into(), b64: "AA</SCRIPT><h1>é+/=".into() };
+    let html = file::build(parse("x"), &[att]);
+    assert!(!html.contains("<h1>") && html.contains("\nAA/SCRIPTh1+/=\n"), "{html}");
+}
+
+#[test]
+fn long_input_takes_no_time() {
+    let t = std::time::Instant::now();
+    let long = parse(&"lorem ipsum ".repeat(60_000));
+    write(&long);
+    body(&format!("``` =html\n{}\n```\n", "<!--".repeat(100_000)));
+    let h = body(&"# Notes\n\n".repeat(6000));
+    assert!(h.contains("id=\"notes-6000\""));
+    assert!(t.elapsed().as_secs() < 8, "{:?}", t.elapsed());
+}

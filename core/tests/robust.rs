@@ -273,3 +273,9 @@ fn hand_written_separators_and_long_sums() {
     let v = std::thread::Builder::new().stack_size(64 << 20).spawn(run).unwrap().join(); // unoptimized frames are big
     assert_eq!(v.unwrap(), "2500");
 }
+
+#[test]
+fn an_xml_part_has_a_size_limit() {
+    let big = "<a/>".repeat(xcore::imp::MAX_XML / 4 + 1);
+    assert!(docx::import(&docx_zip(&big, &[])).unwrap_err().contains("larger than 64 MB"));
+}

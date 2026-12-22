@@ -40,7 +40,7 @@ fn reflow(text: &str) -> String {
 }
 
 fn safe_line_start(rest: &[char]) -> bool {
-    let rest: Vec<char> = rest.iter().map(|c| if *c == BREAK { ' ' } else { *c }).collect();
+    let rest: Vec<char> = rest.iter().take(64).map(|c| if *c == BREAK { ' ' } else { *c }).collect(); // a marker is short
     let (a, b) = (rest.first().copied(), rest.get(1).copied());
     let bad = match a {
         None => true,

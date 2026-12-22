@@ -195,8 +195,14 @@ pub fn cap_depth(mut n: Node) -> Node {
     n
 }
 
-/// XML of sane nesting → tree (the tree is walked recursively).
+/// Largest XML part to read: its tree takes many times the memory of its text.
+pub const MAX_XML: usize = 64 << 20;
+
+/// XML of sane size and nesting → tree (the tree is walked recursively).
 pub fn xml(s: &str) -> Result<El, String> {
+    if s.len() > MAX_XML {
+        return Err(format!("the text of the document is larger than {} MB", MAX_XML >> 20));
+    }
     let mut r = Reader::from_str(s);
     let mut depth = 0usize;
     loop {

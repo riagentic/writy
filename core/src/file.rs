@@ -157,7 +157,12 @@ pub fn build(doc: Node, atts: &[Att]) -> String {
         .iter()
         .filter(|a| !ctx.used().contains(&a.name))
         .map(|a| {
-            format!("<script type=\"application/octet-stream\" id=\"att:{}\" data-type=\"{}\">\n{}\n</script>\n", esc(&a.name), esc(&a.mime), wrap76(&a.b64))
+            format!(
+                "<script type=\"application/octet-stream\" id=\"att:{}\" data-type=\"{}\">\n{}\n</script>\n",
+                esc(&a.name),
+                esc(&a.mime),
+                wrap76(&base64_only(&a.b64))
+            )
         })
         .collect();
     let mut head_meta = String::new();
@@ -173,6 +178,11 @@ pub fn build(doc: Node, atts: &[Att]) -> String {
         esc(&title),
         theme::css(&m, &custom_css)
     )
+}
+
+/// An opened or pasted file may hold anything where base64 belongs, even markup that ends the script element.
+fn base64_only(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric() || "+/=".contains(*c)).collect()
 }
 
 fn wrap76(s: &str) -> String {

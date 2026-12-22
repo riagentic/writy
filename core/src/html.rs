@@ -18,6 +18,7 @@ pub struct Ctx<'a> {
     calc: sheet::Result,
     sheet_i: usize,
     ids: HashSet<String>,
+    copies: HashMap<String, usize>,   // id → its last numbered copy
     heads: Vec<(u8, String, String)>, // level, id, text
     notes: Vec<String>,               // footnote labels in reference order
     defs: BTreeMap<String, Node>,
@@ -140,6 +141,7 @@ impl<'a> Ctx<'a> {
             calc,
             sheet_i: 0,
             ids: HashSet::new(),
+            copies: HashMap::new(),
             heads: vec![],
             notes: vec![],
             defs,
@@ -151,11 +153,12 @@ impl<'a> Ctx<'a> {
 
     fn uniq(&mut self, base: &str) -> String {
         let mut id = base.to_string();
-        let mut i = 1;
+        let mut i = self.copies.get(base).copied().unwrap_or(1);
         while self.ids.contains(&id) {
             i += 1;
             id = format!("{base}-{i}");
         }
+        self.copies.insert(base.to_string(), i);
         self.ids.insert(id.clone());
         id
     }
@@ -195,6 +198,7 @@ impl<'a> Ctx<'a> {
     pub fn doc(&mut self, doc: &Node) -> String {
         self.collect_heads(doc);
         self.ids.clear();
+        self.copies.clear();
         let body: Vec<Node> = doc.kids().iter().filter(|n| !matches!(n, Node::Footnote { .. })).cloned().collect();
         let mut o = self.blocks(&body);
         if !self.notes.is_empty() {
@@ -891,6 +895,7 @@ fn clean_html(s: &str) -> String {
     ];
     let mut o = String::with_capacity(s.len());
     let mut endless: HashSet<String> = HashSet::new(); // elements without an end tag from here on
+    let last_end = s.rfind("-->");
     let mut i = 0;
     while let Some(k) = s[i..].find('<') {
         o.push_str(&s[i..i + k]);
@@ -901,7 +906,7 @@ fn clean_html(s: &str) -> String {
             let text = c.split("]]>").next().unwrap_or("");
             o.push_str(&esc(text));
             i = (i + 9 + text.len() + 3).min(s.len());
-        } else if r.starts_with("<!--") && !r.contains("-->") {
+        } else if r.starts_with("<!--") && last_end.is_none_or(|e| e < i) {
             o.push_str("<!--"); // closed by a later raw part
             i += 4;
         } else if r.starts_with("<!--") {
