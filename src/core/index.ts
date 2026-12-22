@@ -32,6 +32,8 @@ export const gridFormat = (rows: string[][], head: number): string => w.grid_for
 export const mdImport = (src: string): X => JSON.parse(w.md_import(src));
 export const mdExport = (doc: X): string => w.md_export(J(doc));
 
+export const docxExport = (doc: X, atts: Att[]): Uint8Array => w.docx_export(J(doc), J(atts));
+
 export type Imported = { doc: X; atts: Att[] };
 export const docxImport = (bytes: Uint8Array): Imported => JSON.parse(w.docx_import(bytes));
 export const odtImport = (bytes: Uint8Array): Imported => JSON.parse(w.odt_import(bytes));

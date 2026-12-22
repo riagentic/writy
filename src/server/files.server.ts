@@ -149,17 +149,17 @@ async function toDocx(path: string): Promise<Uint8Array<ArrayBuffer>> {
   }
 }
 
-/** Saved-file HTML → .docx / .odt via LibreOffice (written to `path`). */
-async function convertTo(html: string, path: string, fmt: string): Promise<{ path: string; name: string }> {
-  if (fmt !== "docx" && fmt !== "odt") throw new Error(`unknown export format: ${fmt}`);
+/** A Word file's bytes → written to `path` as they are, or as .odt (LibreOffice). */
+async function exportTo(docx: ReadableStream<Uint8Array>, path: string, fmt: string): Promise<{ path: string; name: string }> {
+  const done = { path, name: base(path) };
+  if (fmt === "docx") return writeAtomic(path, docx).then(() => done);
+  if (fmt !== "odt") throw new Error(`unknown export format: ${fmt}`);
   const tmp = await Deno.makeTempDir({ prefix: "jw-exp-" });
   try {
-    const stem = base(path).replace(/\.[^.]+$/, "");
-    await Deno.writeTextFile(`${tmp}/${stem}.html`, html);
-    const filter = fmt === "docx" ? "docx:MS Word 2007 XML" : "odt:writer8";
-    await soffice(["--infilter=HTML (StarWriter)", "--convert-to", filter, "--outdir", tmp, `${tmp}/${stem}.html`]);
-    await writeAtomic(path, (await Deno.open(`${tmp}/${stem}.${fmt}`)).readable);
-    return { path, name: base(path) };
+    await Deno.writeFile(`${tmp}/out.docx`, docx);
+    await soffice(["--convert-to", "odt:writer8", "--outdir", tmp, `${tmp}/out.docx`]);
+    await writeAtomic(path, (await Deno.open(`${tmp}/out.odt`)).readable);
+    return done;
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => {});
   }
@@ -280,7 +280,7 @@ export const routes: Record<string, RawRouteHandler> = {
   }),
   "/io/docx": io({ GET: async (q) => new Response(await toDocx(need(q, "path"))) }),
   "/io/pdf": io({ GET: async (q) => json(await pdfXml(need(q, "path"))) }),
-  "/io/convert": io({ PUT: async (q, req) => json(await convertTo(await req.text(), need(q, "path"), need(q, "fmt"))) }),
+  "/io/export": io({ PUT: async (q, req) => json(await exportTo(req.body ?? new Blob().stream(), need(q, "path"), need(q, "fmt"))) }),
   /** Crash-recovery draft of one editing session. */
   "/io/draft": io({
     GET: (q) => sendFile(`${draftDir()}/${safeId(need(q, "id"))}.html`),

@@ -11,7 +11,7 @@ import { backstage, settingsOpen } from "./state.ts";
 import { templates } from "../doc/templates.ts";
 
 const EXPORTS = [
-  ["docx", "Word", "For Microsoft Word (.docx) — needs LibreOffice"],
+  ["docx", "Word", "For Microsoft Word (.docx)"],
   ["odt", "OpenDocument", "For LibreOffice Writer (.odt) — needs LibreOffice"],
   ["md", "Markdown", "Simple text with marks (.md)"],
   ["dj", "Djot", "The document's own text source (.dj)"],

@@ -161,7 +161,10 @@ function richTable(n: X): PJ {
   let taken: number[] = []; // per grid column: rows a cell above still reaches into
   const rows: PJ[] = [];
   for (const k of n.c ?? []) {
-    if (k.t === "para") [caption, cap] = [textOf(k), k.c ?? null];
+    if (k.t === "para") { // several caption paragraphs become one
+      cap = cap ? [...cap, { t: "str", s: " " }, ...(k.c ?? [])] : k.c ?? null;
+      caption = textOf({ t: "para", c: cap ?? [] });
+    }
     if (k.t !== "list") continue;
     (k.c ?? []).forEach((row, ri) => {
       const cellList = (row.c ?? []).find((x) => x.t === "list");

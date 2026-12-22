@@ -871,7 +871,7 @@ export async function exportAs(kind: "dj" | "md" | "docx" | "odt", to?: string):
   if (!path) return;
   if (kind === "docx" || kind === "odt") {
     try {
-      const r = await busy("Converting with LibreOffice…", () => io.convertTo(core.fileBuild(x, usedAtts(x)), path, kind));
+      const r = await busy(kind === "odt" ? "Converting with LibreOffice…" : "Exporting…", () => io.exportTo(core.docxExport(x, usedAtts(x)), path, kind));
       toast(`Exported ${r.name}`);
     } catch (e) {
       toast(`Export failed: ${(e as Error).message}`, "error");

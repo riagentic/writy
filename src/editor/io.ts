@@ -72,7 +72,9 @@ export const io = {
   /** DOC/RTF/WPS/… → DOCX bytes (LibreOffice). */
   toDocx: async (path: string) => bytes(await call("/io/docx", { path })),
   pdfXml: (path: string) => call("/io/pdf", { path }).then((r) => r.json() as Promise<{ xml: string; images: Record<string, string> }>),
-  convertTo: (html: string, path: string, fmt: "docx" | "odt") => call("/io/convert", { path, fmt }, { method: "PUT", body: html }).then(ok),
+  /** A Word file's bytes, saved as .docx or (LibreOffice) .odt. */
+  exportTo: (docx: Uint8Array, path: string, fmt: "docx" | "odt") =>
+    call("/io/export", { path, fmt }, { method: "PUT", body: docx as Uint8Array<ArrayBuffer> }).then(ok),
   draftSave: (id: string, path: string, name: string, stamp: string, browser: string, html: string) =>
     call("/io/draft", { id, path, name, stamp, browser }, { method: "PUT", body: html }),
   draftRead: (id: string) => call("/io/draft", { id }).then((r) => r.text()),

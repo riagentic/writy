@@ -272,7 +272,7 @@ Deno.test({ name: "e2e: write, format, tables, sheets, save, reopen, import", ig
       assert(await p.eval<boolean>(`!!document.querySelector(".jw-media img")?.src`), "PDF image shown");
     });
 
-    await t.step("export DOCX/ODT (via LibreOffice) and re-import", async () => {
+    await t.step("export DOCX, ODT (via LibreOffice) and re-import", async () => {
       await p.eval(`jw.load("# Exported\\n\\n| A | B |\\n|---|---|\\n| 1 | 2 |")`);
       await p.eval(`jw.exportTo(${JSON.stringify(`${tmp}/out.docx`)}, "docx")`);
       await p.eval(`jw.exportTo(${JSON.stringify(`${tmp}/out.odt`)}, "odt")`);
@@ -281,7 +281,7 @@ Deno.test({ name: "e2e: write, format, tables, sheets, save, reopen, import", ig
         await wait(400);
         const s = await src(p);
         assertStringIncludes(s, "Exported", f);
-        assertStringIncludes(s, "- - 1\n  - 2", f);
+        assert(/\| 1 +\| 2 +\|/.test(s) || / 1\n[\s\S]* 2\n:::/.test(s), `${f}: ${s}`);
       }
     });
 
