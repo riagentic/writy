@@ -2,7 +2,7 @@
   "appId": "writy",
   "aioVersion": "v1.0.25-beta",
   "title": "Writy",
-  "version": "0.1",
+  "version": "1.0",
   "client": "electron",
   "assets": { "/assets": "./assets" },
   "build": {

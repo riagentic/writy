@@ -175,16 +175,16 @@ Four independent audits plus hands-on use. Order: what loses work first, then wh
 
 | #  | Item                                                                                            | Status |
 | -- | ----------------------------------------------------------------------------------------------- | ------ |
-| 1  | 🐞 A line break after inline code, and the gap between two codes, were lost on save             | ⬜     |
-| 2  | 🐞 Word pictures whose description has an empty line were lost                                  | ⬜     |
-| 3  | 🐞 A backtick in a comment emptied its table row                                                | ⬜     |
-| 4  | 🐞 Second definition, second caption picture, column alignment without a header: lost           | ⬜     |
-| 5  | 🐞 Attachment data was written unescaped (a hostile file could add content to the page)         | ⬜     |
-| 6  | 🐞 Word: numbering restarts, footnote links, page breaks, headers in controls, paragraph styles | ⬜     |
-| 7  | 🐞 Word: comments, symbols, bookmarks, right-to-left, hidden text                               | ⬜     |
-| 8  | 🐞 OpenDocument numbering and tracked changes; HTML entities; Markdown bold                     | ⬜     |
-| 9  | 🐞 Zip bombs and very slow inputs                                                               | ⬜     |
-| 10 | Word export without LibreOffice                                                                 | ⬜     |
+| 1  | 🐞 A line break after inline code, and the gap between two codes, were lost on save             | ✅     |
+| 2  | 🐞 Word pictures whose description has an empty line were lost                                  | ✅     |
+| 3  | 🐞 A backtick in a comment emptied its table row                                                | ✅     |
+| 4  | 🐞 Second definition, second caption picture, column alignment without a header: lost           | ✅     |
+| 5  | 🐞 Attachment data was written unescaped (a hostile file could add content to the page)         | ✅     |
+| 6  | 🐞 Word: numbering restarts, footnote links, page breaks, headers in controls, paragraph styles | ✅     |
+| 7  | 🐞 Word: comments, symbols, bookmarks, right-to-left, hidden text                               | ✅     |
+| 8  | 🐞 OpenDocument numbering and tracked changes; HTML entities; Markdown bold                     | ✅     |
+| 9  | 🐞 Zip bombs and very slow inputs                                                               | ✅     |
+| 10 | Word export without LibreOffice                                                                 | ✅     |
 
 Later / large: TOC page numbers, footnotes at the page bottom, heading numbering, ruler, picture crop, text columns, .pptx / .odp, native Save dialog (needs aio
 `pickSave`).

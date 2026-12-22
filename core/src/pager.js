@@ -57,8 +57,11 @@
   // a text goes on on the next sheet between its lines (2 stay together, as in print) — the same rules as the editor's paginate.ts
   const lines = (e, z) => {
     const y0 = e.getBoundingClientRect().top, o = [], out = [], r = document.createRange();
-    const w = document.createTreeWalker(e, 5, (n) =>
-      n.nodeType == 1 && getComputedStyle(n).float != "none" ? 2 : n.nodeType == 3 || n.matches("img,video,math") ? 1 : 3);
+    const w = document.createTreeWalker(
+      e,
+      5,
+      (n) => n.nodeType == 1 && getComputedStyle(n).float != "none" ? 2 : n.nodeType == 3 || n.matches("img,video,math") ? 1 : 3,
+    );
     for (let n = w.nextNode(); n; n = w.nextNode()) {
       const t = n;
       if (t.nodeType == 1) {

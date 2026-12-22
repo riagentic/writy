@@ -4,8 +4,8 @@ Each feature is checked in the real app (headless browser against `am start --cl
 
 Status: ⬜ not audited · 🔧 broken/incomplete, being fixed · ✅ works, tested (test file in brackets)
 
-Run: `XDG_DATA_HOME=<empty dir> am start --client=server-only`, then `XDG_DATA_HOME=<same dir> JW_URL=<url> deno test -A tests/e2e/` (app.test + audit.test +
-regress.test + outside.test, 132 steps). The empty folder keeps your own recovery drafts out of the tests.
+Run: `XDG_DATA_HOME=<empty dir> am start --client=server-only`, then `XDG_DATA_HOME=<same dir> JW_URL=<url> deno test -A tests/e2e/` (app, audit, regress,
+outside, safety, sheet and text tests, 170 steps). The empty folder keeps your own recovery drafts out of the tests.
 
 ## 1. Pages & layout
 
@@ -72,21 +72,21 @@ regress.test + outside.test, 132 steps). The empty folder keeps your own recover
 
 ## 5. View & app
 
-| #    | Feature                                                                  | Status | Notes                                                                                                                                                                                           |
-| ---- | ------------------------------------------------------------------------ | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 5.1  | Light / dark / system theme, status-bar toggle                           | ✅     | fixed: dark theme turned the document dark; now only the app follows the theme (audit.test 5.1)                                                                                                 |
-| 5.2  | Options dialog                                                           | ✅     | app-only settings, labelled; document settings live in Document (audit.test 5.2)                                                                                                                |
-| 5.3  | Navigation pane                                                          | ✅     | (audit.test 5.3)                                                                                                                                                                                |
-| 5.4  | Source view (two-way sync)                                               | ✅     | (audit.test 5.4)                                                                                                                                                                                |
-| 5.5  | Reviewing pane                                                           | ✅     | own icon (app.test reviewing pane)                                                                                                                                                              |
-| 5.6  | Slideshow (F5 / Shift+F5, keys, blank, jump, exit)                       | ✅     | added: Shift+F5 from the caret, number + Enter, B / W blank, right-click back, idle cursor hide, fade, empty state; fixed: a click on a link or video advanced the slide (audit.test 5.6, 5.6b) |
-| 5.7  | Ribbon collapse / peek, contextual tabs                                  | ✅     | fixed: Ctrl+F1 also fired F1 (audit.test 5.7)                                                                                                                                                   |
-| 5.8  | Right-click menu                                                         | ✅     | (audit.test 5.8)                                                                                                                                                                                |
-| 5.9  | Keyboard shortcuts (all listed in tooltips)                              | ✅     | new list (F1 / Ctrl+/, UI ▸ Shortcuts); fixed: Ctrl+Shift+H also opened Replace (audit.test 5.9)                                                                                                |
-| 5.10 | Ribbon split: Document tab (saved in the file) vs UI tab (this app only) | ✅     | tab tooltips say which; (audit.test 5.3b, 5.3c, 4.5)                                                                                                                                            |
-| 5.11 | Colour around the pages: editor + saved file, light / dark               | ✅     | Document ▸ Colours ▸ Around pages, `desk-color` (audit.test 5.3b, file.rs document_colours)                                                                                                     |
-| 5.12 | Browser preview (Ctrl+F2): the exact saved file, light / dark browser    | ✅     | (audit.test 5.3c)                                                                                                                                                                               |
-| 5.13 | Rename OneType → Writy: settings, recent files and drafts carried over   | ✅     | copies, never moves (carry.test; checked on a real instance)                                                                                                                                    |
+| #    | Feature                                                                    | Status | Notes                                                                                                                                                                                           |
+| ---- | -------------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5.1  | Light / dark / system theme, status-bar toggle                             | ✅     | fixed: dark theme turned the document dark; now only the app follows the theme (audit.test 5.1)                                                                                                 |
+| 5.2  | Options dialog                                                             | ✅     | app-only settings, labelled; document settings live in Document (audit.test 5.2)                                                                                                                |
+| 5.3  | Navigation pane                                                            | ✅     | (audit.test 5.3)                                                                                                                                                                                |
+| 5.4  | Source view (two-way sync)                                                 | ✅     | (audit.test 5.4)                                                                                                                                                                                |
+| 5.5  | Reviewing pane                                                             | ✅     | own icon (app.test reviewing pane)                                                                                                                                                              |
+| 5.6  | Slideshow (F5 / Shift+F5, keys, blank, jump, exit)                         | ✅     | added: Shift+F5 from the caret, number + Enter, B / W blank, right-click back, idle cursor hide, fade, empty state; fixed: a click on a link or video advanced the slide (audit.test 5.6, 5.6b) |
+| 5.7  | Ribbon collapse / peek, contextual tabs                                    | ✅     | fixed: Ctrl+F1 also fired F1 (audit.test 5.7)                                                                                                                                                   |
+| 5.8  | Right-click menu                                                           | ✅     | (audit.test 5.8)                                                                                                                                                                                |
+| 5.9  | Keyboard shortcuts (all listed in tooltips)                                | ✅     | new list (F1 / Ctrl+/, View ▸ Shortcuts); fixed: Ctrl+Shift+H also opened Replace (audit.test 5.9)                                                                                              |
+| 5.10 | Ribbon split: Document tab (saved in the file) vs View tab (this app only) | ✅     | tab tooltips say which; (audit.test 5.3b, 5.3c, 4.5)                                                                                                                                            |
+| 5.11 | Colour around the pages: editor + saved file, light / dark                 | ✅     | Document ▸ Colours ▸ Around pages, `desk-color` (audit.test 5.3b, file.rs document_colours)                                                                                                     |
+| 5.12 | Browser preview (Ctrl+F2): the exact saved file, light / dark browser      | ✅     | (audit.test 5.3c)                                                                                                                                                                               |
+| 5.13 | Rename OneType → Writy: settings, recent files and drafts carried over     | ✅     | copies, never moves (carry.test; checked on a real instance)                                                                                                                                    |
 
 ## 6. Files
 
@@ -114,3 +114,15 @@ regress.test + outside.test, 132 steps). The empty folder keeps your own recover
 | 7.5 | Large document stays fast                      | ✅     | fixed: pagination never settled (6 passes, ~130 ms freezes) and was quadratic; word count debounced; now 1 pass, no task >50 ms on 300 pages (audit.test 7.5)  |
 | 7.6 | Packaged AppImage works                        | ✅     | AppImage built, run headless + isolated, all 74 e2e steps pass                                                                                                 |
 | 7.7 | App log clean (no errors / warnings)           | ✅     | fixed 3 renderer warnings (dropped `onCleanup`, print-area selector, ribbon peek keyboard) + picker timeout; `am logs --level=warn` empty after a full e2e run |
+
+## 8. Version 1.0
+
+What the second audit found is listed in [IMPROVEMENTS.md](IMPROVEMENTS.md), Batch 7; each part has a test file of its own.
+
+| #   | Area                                                                          | Status | Notes                                |
+| --- | ----------------------------------------------------------------------------- | ------ | ------------------------------------ |
+| 8.1 | Command search, title bar, ribbon that scrolls when the window is narrow      | ✅     | (audit.test 5.14, 5.15, 6.1b)        |
+| 8.2 | Sheets: ribbon tab, keys, undo per cell, references, 20,000 rows              | ✅     | (sheet.test)                         |
+| 8.3 | Writing: typing, tracking, paste, copy, find, footnotes, pages, new features  | ✅     | (text.test, case.test)               |
+| 8.4 | Unsaved work: backups, recovery, closing, read-only files, attachments        | ✅     | (safety.test)                        |
+| 8.5 | Files: Word, OpenDocument, Markdown, HTML in and out; hostile and huge inputs | ✅     | (core: word.rs, wordout.rs, safe.rs) |

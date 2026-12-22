@@ -66,8 +66,10 @@ Everything standard in Djot works as usual: headings, emphasis, lists, tables, f
 | `valign`           | `vertical-align`           | `border`  | `border`                |
 | `width` / `height` | size (images, tables)      | `float`   | `left`/`right` + margin |
 | `break`            | `break-before/after: page` | `style`   | raw CSS (escape hatch)  |
+| `before` / `after` | `margin-top/bottom`        | `dir`     | HTML `dir` (`rtl`)      |
 
-`id` and `class` work as in HTML. Any other key becomes a `data-*` attribute.
+`id` and `class` work as in HTML; the classes `title` and `subtitle` make a paragraph the document's title and subtitle. Any other key becomes a `data-*`
+attribute.
 
 ```djot
 {align=center}
@@ -93,6 +95,7 @@ desk-color: #3a3a3a # workspace around the pages (default: light / dark grey, fo
 display: pages      # pages (default) | web — how a browser shows the saved file (the editor view is separate)
 header: {title} | | Confidential
 footer: | Page {page} of {pages} |
+slide-numbers: on   # its number in the corner of every slide (default: none)
 theme: report       # default modern classic report slides
 font: Georgia, serif
 headings-font: Inter, sans-serif

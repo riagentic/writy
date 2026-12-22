@@ -7,17 +7,19 @@ inside it carries its own editable [Djot](https://djot.net) source and pictures.
 
 ## Features
 
-- **Write:** Word-style ribbon, styles, fonts, colours, lists, autoformat, find & replace, format painter, formatting marks (¶)
-- **Pages:** real pages with header/footer and page numbers, page size, margins, five designs, zoom
+- **Write:** Word-style ribbon, command search (Alt+Q), title and heading styles, fonts, colours, paragraph settings, lists and numbering, autoformat, find &
+  replace, format painter, change case, symbols, formatting marks (¶)
+- **Pages:** real pages, the same on screen, in the saved file and on paper; header/footer and page numbers, page size, margins, five designs, zoom
 - **Insert:** tables, pictures, video, shapes (any-direction arrows and lines), equations, footnotes, links, contents, slides
-- **Sheets:** Excel formulas (IronCalc), cross-sheet references, number formats, cell styles, fill series, charts, live values in the text
-- **Slides:** slideshow (F5), presenter view with notes and timer
-- **Review:** comments, track changes, Reviewing pane, word count
+- **Sheets:** Excel formulas (IronCalc), cross-sheet references, number formats, cell styles, fill series, charts, live values in the text; quick with 20,000
+  rows
+- **Slides:** layouts, slide numbers, slideshow (F5), presenter view with notes and timer
+- **Review:** comments, track changes (typing, paste, cut, replace), Reviewing pane, word count
 - **Open:** `.html`, `.dj`, `.md`, `.txt`, `.docx`, `.odt`, `.pdf`, `.csv`, `.xlsx`, `.ods`, `.doc` / `.rtf` (LibreOffice)
 - **Save:** `.html` (native), `.dj`, `.md`, `.docx`, `.odt`, `.csv`; PDF through Print; Browser preview (Ctrl+F2)
-- **Safe:** atomic saves, autosave with crash recovery
+- **Safe:** atomic saves, unsaved work backed up while you type and offered back after a crash
 - **Live:** the open file changed by another program shows by itself; unsaved edits are never replaced, and Save never overwrites a newer version unasked
-- **Clear split:** the **Document** tab is saved in the file (how it looks everywhere); the **UI** tab is only this app (theme, view, zoom)
+- **Clear split:** the **Document** tab is saved in the file (how it looks everywhere); the **View** tab is only this app (theme, view, zoom)
 
 ## Run
 
@@ -29,7 +31,7 @@ curl -fsSL https://raw.githubusercontent.com/riagentic/aio/main/run.sh | sh -s r
 
 In a checkout ([aio](https://github.com/riagentic/aio)'s `am` installed): `am start --client=electron` · `deno task compile` → `dist/writy-*.AppImage`.
 
-Optional: `soffice` (.doc/.rtf import, .docx/.odt export) and `pdftohtml` from poppler (PDF import).
+Optional: `soffice` (.doc/.rtf import, .odt export) and `pdftohtml` from poppler (PDF import).
 
 ## Develop
 
@@ -45,7 +47,8 @@ core/         Rust → WASM: Djot, HTML render, file read/write, sheets, importe
 src/editor/   ProseMirror schema, Djot ⇄ editor, node views, commands, session (open/save)
 src/ui/       ribbon, backstage, status bar, panes, dialogs, slideshow, preview
 src/server/   file system: dialogs, atomic write, drafts, LibreOffice / poppler
-tests/        unit tests · e2e/ app + feature audit (132 steps, see AUDIT.md)
+tests/        unit tests · e2e/ app + feature audit (170 steps, see AUDIT.md)
 ```
 
-Plans and status: [IMPROVEMENTS.md](IMPROVEMENTS.md) · [AUDIT.md](AUDIT.md) · License: [MIT](LICENSE) · [third-party notices](THIRD_PARTY_NOTICES.md)
+[Changes](CHANGELOG.md) · Plans and status: [IMPROVEMENTS.md](IMPROVEMENTS.md) · [AUDIT.md](AUDIT.md) · License: [MIT](LICENSE) ·
+[third-party notices](THIRD_PARTY_NOTICES.md)
