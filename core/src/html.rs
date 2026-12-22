@@ -84,6 +84,8 @@ fn html_attrs(a: &Attrs, extra_class: &str, extra_style: &str) -> String {
             "valign" => Some(format!("vertical-align:{v}")),
             "indent" => Some(format!("margin-left:{v}")),
             "first" => Some(format!("text-indent:{v}")),
+            "before" => Some(format!("margin-top:{v}")),
+            "after" => Some(format!("margin-bottom:{v}")),
             "spacing" => Some(format!("line-height:{v}")),
             "cols" => Some(format!("columns:{v}")),
             "gap" => Some(format!("column-gap:{v}")),

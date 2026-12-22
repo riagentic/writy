@@ -58,10 +58,26 @@ export function rules() {
   });
 }
 
-const { toggleMark, setBlockType, chainCommands, exitCode, joinUp, joinDown, selectParentNode, baseKeymap } = commands;
-const { wrapInList, splitListItem, liftListItem, sinkListItem } = schemaList;
+const { toggleMark, setBlockType, chainCommands, exitCode, joinUp, joinDown, baseKeymap } = commands;
+const { wrapInList, liftListItem, sinkListItem } = schemaList;
 
 export type Cmd = S.Command;
+
+/**
+ * Put block `node` at the selection. After a page break, a line or a contents list the caret goes on behind it (typing would
+ * replace a block that is selected); there is always a paragraph to go on in.
+ */
+export function placeBlock(tr: S.Transaction, node: M.Node): S.Transaction {
+  tr.replaceSelectionWith(node);
+  if (!node.isBlock || !(node.isAtom || node.isLeaf)) return tr;
+  let at = -1;
+  tr.doc.descendants((n, pos) => (at < 0 && n === node && (at = pos), at < 0)); // persistent nodes: the same one is in the new document
+  if (at < 0) return tr;
+  const end = at + node.nodeSize, next = tr.doc.resolve(end).nodeAfter;
+  if (!next || next.isAtom || next.isLeaf) tr.insert(end, N.paragraph.create());
+  return GOES_ON.has(node.type) ? tr.setSelection(state.Selection.near(tr.doc.resolve(end))) : tr.setSelection(state.NodeSelection.create(tr.doc, at));
+}
+const GOES_ON = new Set([N.page_break, N.horizontal_rule, N.toc]);
 
 /** Enter in an empty list item ends the list (Word behaviour). */
 const exitEmptyItem: Cmd = (st, dispatch) => {
@@ -193,6 +209,67 @@ export const toggleTask: Cmd = (st, dispatch) => {
   return false;
 };
 
+/** What a new paragraph takes over from the one before it: its look, not its name or class. */
+const carried = (n: M.Node): Record<string, string> =>
+  Object.fromEntries(Object.entries((n.attrs.a ?? {}) as Record<string, string>).filter(([k]) => k !== "id" && k !== "class"));
+/** Marks typing goes on with after Enter: how the text looks — no link, comment, code or tracked change. */
+const look = (m: M.Mark): boolean => m.type !== Mk.link && m.type !== Mk.code && !m.attrs.a?.comment && !m.attrs.a?.by;
+
+/** Enter: the next paragraph looks like this one (Word); after a heading comes normal text. */
+const newParagraph: Cmd = (st, dispatch) => {
+  const { $from, $to } = st.selection;
+  const same = $from.parent.type === N.paragraph;
+  const marks = same && $from.parentOffset ? (st.storedMarks ?? $to.marks()).filter(look) : null;
+  return commands.splitBlockAs((n, atEnd) => (atEnd && n.type === N.paragraph ? { type: N.paragraph, attrs: { a: carried(n) } } : null))(
+    st,
+    dispatch && ((tr) => dispatch(marks ? tr.ensureMarks(marks) : tr)),
+  );
+};
+
+/** Enter in a list: the next item, not ticked yet. */
+const newItem: Cmd = (st, dispatch) => {
+  const { $from } = st.selection;
+  const item = $from.depth > 1 ? $from.node(-1) : null;
+  const attrs = item?.type === N.list_item && item.attrs.checked !== null ? { checked: false } : undefined;
+  return schemaList.splitListItemKeepMarks(N.list_item, attrs)(st, dispatch);
+};
+
+/** Backspace right after a table, Delete right before one: the caret goes into it (twice would have emptied the table). */
+const intoTable = (dir: 1 | -1): Cmd => (st, dispatch) => {
+  const { $from, empty } = st.selection;
+  if (!empty || !$from.parent.isTextblock || $from.parentOffset !== (dir < 0 ? 0 : $from.parent.content.size) || !$from.depth) return false;
+  const at = dir < 0 ? $from.before() : $from.after(), $at = st.doc.resolve(at);
+  if ((dir < 0 ? $at.nodeBefore : $at.nodeAfter)?.type !== N.table) return false;
+  dispatch?.(st.tr.setSelection(state.TextSelection.near($at, dir)).scrollIntoView());
+  return true;
+};
+
+/** Backspace / Delete on a selection that ends inside a table (or starts in one): its cells are emptied, the table stays whole. */
+const acrossTable: Cmd = (st, dispatch) => {
+  const { $from, $to, empty } = st.selection;
+  if (empty || !(st.selection instanceof state.TextSelection)) return false;
+  const shared = $from.sharedDepth($to.pos);
+  const cut = ($p: M.ResolvedPos) => {
+    for (let d = shared + 1; d <= $p.depth; d++) if ($p.node(d).type === N.table) return { from: $p.before(d), to: $p.after(d) };
+    return null;
+  };
+  const a = cut($from), b = cut($to);
+  if (!a && !b) return false;
+  if (!dispatch) return true;
+  const tr = st.tr;
+  const clear = (from: number, to: number) => {
+    const at: [number, number][] = [];
+    st.doc.nodesBetween(from, to, (n, pos) => void (n.isTextblock && at.push([Math.max(from, pos + 1), Math.min(to, pos + n.nodeSize - 1)])));
+    for (const [x, y] of at.reverse()) if (y > x) tr.delete(x, y);
+  };
+  if (b) clear(b.from, $to.pos);
+  const start = a ? a.to : $from.pos, end = b ? state.Selection.near(st.doc.resolve(b.from), -1).to : $to.pos;
+  if (end > start) tr.delete(start, end);
+  if (a) clear($from.pos, a.to);
+  dispatch(tr.setSelection(state.TextSelection.near(tr.doc.resolve($from.pos))).scrollIntoView());
+  return true;
+};
+
 const hardBreak: Cmd = chainCommands(exitCode, (st, dispatch) => {
   dispatch?.(st.tr.replaceSelectionWith(N.hard_break.create()).scrollIntoView());
   return true;
@@ -243,7 +320,7 @@ const unbullet: Cmd = (st, dispatch) => {
 export function keys(extra: Record<string, Cmd> = {}) {
   const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
   const k: Record<string, Cmd> = {
-    "Mod-z": history.undo,
+    "Mod-z": chainCommands(inputrules.undoInputRule, history.undo), // first only what autoformat did
     "Shift-Mod-z": history.redo,
     "Mod-y": history.redo,
     "Mod-b": toggleMark(Mk.strong),
@@ -262,14 +339,23 @@ export function keys(extra: Record<string, Cmd> = {}) {
     "Mod-Shift-h": toggleMark(Mk.mark),
     "Alt-ArrowUp": joinUp,
     "Alt-ArrowDown": joinDown,
-    Escape: selectParentNode,
     "Shift-Enter": hardBreak,
-    "Mod-Enter": (st, dispatch) => (dispatch?.(st.tr.replaceSelectionWith(N.page_break.create()).scrollIntoView()), true),
+    "Mod-Enter": (st, dispatch) => (dispatch?.(placeBlock(st.tr, N.page_break.create()).scrollIntoView()), true),
     "Mod-Shift-8": wrapInList(N.bullet_list),
     "Mod-Shift-7": wrapInList(N.ordered_list),
     "Mod-Alt-0": setBlockType(N.paragraph),
-    Enter: chainCommands(codeEnter, fenceOnEnter, exitEmptyItem, splitListItem(N.list_item)),
-    Backspace: unbullet,
+    Enter: chainCommands(
+      codeEnter,
+      fenceOnEnter,
+      exitEmptyItem,
+      newItem,
+      commands.newlineInCode,
+      commands.createParagraphNear,
+      commands.liftEmptyBlock,
+      newParagraph,
+    ),
+    Backspace: chainCommands(acrossTable, unbullet, intoTable(-1)),
+    Delete: chainCommands(acrossTable, intoTable(1)),
     Tab: chainCommands(codeIndent(false), tables.goToNextCell(1), tabNewRow, sinkListItem(N.list_item), paraIndent(1), () => true), // Tab never leaves the page
     "Shift-Tab": chainCommands(codeIndent(true), tables.goToNextCell(-1), liftListItem(N.list_item), paraIndent(-1), () => true),
     ...extra,

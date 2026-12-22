@@ -2,7 +2,8 @@
 import { commands, history, schemaList, state, tables } from "../vendor/pm.js";
 import type { model as M, view as V } from "../vendor/pm.js";
 import { schema } from "./schema.ts";
-import { eachSelected, paraIndent, setBlockAttr, togglePlain } from "./setup.ts";
+import { dropText, notes, settle } from "./review.ts";
+import { eachSelected, paraIndent, placeBlock, setBlockAttr, togglePlain } from "./setup.ts";
 
 type View = V.EditorView;
 type Attrs = Record<string, string>;
@@ -19,6 +20,14 @@ const run = (v: View, c: state.Command) => {
 export const toggle = (v: View, mark: keyof typeof K) => run(v, mark === "ins" || mark === "del" ? togglePlain(K[mark]) : toggleMark(K[mark]));
 
 export function block(v: View, kind: string) {
+  if (kind === "p" || kind === "quote") {
+    // Quote again, or Normal: out of the quote
+    const { $from, $to } = v.state.selection;
+    const inQuote = Array.from({ length: $from.depth }, (_, d) => $from.node(d + 1)).some((n) => n.type === N.blockquote);
+    const range = inQuote ? $from.blockRange($to, (n) => n.type === N.blockquote) : null;
+    if (range) run(v, (s, d) => (d?.(s.tr.lift(range, range.depth - 1)), true));
+    if (range && kind === "quote") return;
+  }
   if (kind === "p") return run(v, setBlockType(N.paragraph));
   if (kind === "code") return run(v, setBlockType(N.code_block));
   if (kind === "quote") return run(v, wrapIn(N.blockquote));
@@ -30,8 +39,8 @@ export function block(v: View, kind: string) {
 export const blockAttr = (v: View, key: string, value: string) => run(v, setBlockAttr(key, value));
 
 // ── format painter: copy the caret's inline look, paint it over a selection ──
-/** Links and comments are content, not formatting: the painter leaves them alone. */
-const paintable = (m: M.Mark) => m.type !== K.link && !(m.type === K.span && m.attrs.a?.comment);
+/** Links, comments and tracked changes are not formatting: the painter and Clear formatting leave them alone. */
+const paintable = (m: M.Mark) => m.type !== K.link && !(m.type === K.span && m.attrs.a?.comment) && !((m.type === K.ins || m.type === K.del) && m.attrs.a?.by);
 
 export const copyFormat = (v: View): readonly M.Mark[] => (v.state.storedMarks ?? v.state.selection.$from.marks()).filter(paintable);
 
@@ -215,7 +224,7 @@ export function insertNotes(v: View) {
 }
 
 export function insert(v: View, node: M.Node) {
-  const tr = v.state.tr.replaceSelectionWith(node);
+  const tr = placeBlock(v.state.tr, node);
   if (node.isBlock && !node.isAtom && node.content.size) {
     let at = -1;
     tr.doc.descendants((n, pos) => {
@@ -291,7 +300,9 @@ export function editLink(v: View, text: string, href: string) {
 /** Insert a footnote reference + its definition at the end of the document. */
 export function footnote(v: View, text: string) {
   const label = `n${Date.now()}`; // temporary, renumbered below
-  let tr = v.state.tr.replaceSelectionWith(N.footnote_ref.create({ label }));
+  const at = v.state.selection.to;
+  let tr = v.state.tr; // behind the selected word, never instead of it
+  tr = tr.insert(at, N.footnote_ref.create({ label })).setSelection(state.TextSelection.create(tr.doc, at + 1));
   tr = tr.insert(tr.doc.content.size, N.footnote.create({ label }, N.paragraph.create(null, text ? schema.text(text) : null)));
   v.dispatch(renumberNotes(tr));
   v.focus();
@@ -314,6 +325,32 @@ export function renumberNotes(tr: state.Transaction): state.Transaction {
   return tr;
 }
 
+/**
+ * A footnote whose number was deleted from the text goes too, and the others are counted again. Not after a cut or a move
+ * (the number is about to come back) nor an undo.
+ */
+export const notesFollow = new state.Plugin({
+  appendTransaction(trs, old, now) {
+    if (!trs.some((t) => t.docChanged) || trs.some((t) => t.getMeta("uiEvent") === "cut" || t.getMeta("uiEvent") === "drop" || t.getMeta("history$"))) {
+      return null;
+    }
+    const lost = new Set<string>();
+    for (const t of trs) {
+      t.mapping.maps.forEach((m, i) => m.forEach((a, b) => t.docs[i].nodesBetween(a, b, (n) => void (n.type === N.footnote_ref && lost.add(n.attrs.label)))));
+    }
+    if (!lost.size) return null;
+    now.doc.descendants((n) => void (n.type === N.footnote_ref && lost.delete(n.attrs.label)));
+    const had = new Set<string>();
+    old.doc.forEach((n) => void (n.type === N.footnote && had.add(n.attrs.label)));
+    const gone: [number, number][] = [];
+    now.doc.forEach((n, pos) => void (n.type === N.footnote && lost.has(n.attrs.label) && had.has(n.attrs.label) && gone.push([pos, pos + n.nodeSize])));
+    if (!gone.length) return null;
+    const tr = now.tr;
+    for (const [a, b] of gone.reverse()) tr.delete(a, b);
+    return tr.doc.childCount ? renumberNotes(tr) : null;
+  },
+});
+
 export function comment(v: View, text: string, by: string) {
   const { ranges, empty } = v.state.selection;
   if (empty || !text) return;
@@ -325,15 +362,11 @@ export function comment(v: View, text: string, by: string) {
   v.focus();
 }
 
-/** Remove the comment span under the cursor. */
+/** Resolve the comment at the caret; where several overlap, the one on the shortest text. */
 export function resolveComment(v: View) {
   const { from, to } = v.state.selection;
-  const tr = v.state.tr;
-  v.state.doc.nodesBetween(Math.max(0, from - 1), Math.min(to + 1, v.state.doc.content.size), (n, pos) => {
-    for (const m of n.marks) if (m.type === K.span && m.attrs.a?.comment) tr.removeMark(pos, pos + n.nodeSize, m);
-    return true;
-  });
-  v.dispatch(tr);
+  const [n] = notes(v.state.doc).filter((x) => x.kind === "comment" && x.from <= to && x.to >= from).sort((a, b) => a.to - a.from - (b.to - b.from));
+  if (n) settle(v, n, true);
 }
 
 /** Accept/reject every tracked change. */
@@ -347,7 +380,7 @@ export function settleChanges(v: View, accept: boolean) {
     else for (const m of of(accept ? K.ins : K.del)) tr.removeMark(pos, pos + n.nodeSize, m);
     return true;
   });
-  for (const [a, b] of dels.reverse()) tr.delete(tr.mapping.map(a), tr.mapping.map(b));
+  dropText(tr, dels);
   v.dispatch(tr);
 }
 

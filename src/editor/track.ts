@@ -48,16 +48,57 @@ function markDeleted(v: V.EditorView, ranges: { from: number; to: number }[], cu
   v.dispatch(tr);
 }
 
-/** Length of the character before (-1) or after (1) the caret: never half an emoji. */
-function charLen($p: M.ResolvedPos, dir: 1 | -1): number {
+/** Replace from–to by `text`, tracked: the old text struck, the new one after it as an insertion. Returns the length of both. */
+export function trackReplace(tr: S.Transaction, from: number, to: number, text: string, marks: readonly M.Mark[]): number {
+  if (text) {
+    const own = marks.filter((m) => !isTracked(m));
+    tr.insert(to, schema.text(text, K.ins.create({ a: stamp() }).addToSet(own)));
+  }
+  strike(tr, from, to);
+  return to - from + text.length;
+}
+const isTracked = (m: M.Mark): boolean => (m.type === K.ins || m.type === K.del) && !!m.attrs.a?.by;
+
+/** How much Backspace (-1) or Delete (1) takes at the caret: a character — never half an emoji — or, with Ctrl, a word. */
+function reach($p: M.ResolvedPos, dir: 1 | -1, word: boolean): number {
   const n = $p.parent.inlineContent ? (dir < 0 ? $p.nodeBefore : $p.nodeAfter) : null;
-  return n?.isText ? [...new Intl.Segmenter().segment(n.text!)].at(dir < 0 ? -1 : 0)!.segment.length : n?.nodeSize ?? 0;
+  if (!n?.isText) return n?.nodeSize ?? 0;
+  const parts = [...new Intl.Segmenter(undefined, { granularity: word ? "word" : "grapheme" }).segment(n.text!)].map((x) => x.segment);
+  if (dir < 0) parts.reverse();
+  // a word goes together with the spaces the caret meets first
+  return word && /^\s+$/.test(parts[0]) ? parts[0].length + (parts[1]?.length ?? 0) : parts[0].length;
 }
 
-export const trackPlugin = new state.Plugin({
+/** Mark everything new between from and to (typed by an input method, or pasted) as inserted. */
+function markInserted(tr: S.Transaction, from: number, to: number) {
+  tr.doc.nodesBetween(from, to, (n, pos) => {
+    if (n.isInline) { for (const m of n.marks.filter(isTracked)) tr.removeMark(Math.max(from, pos), Math.min(to, pos + n.nodeSize), m); }
+  });
+  tr.addMark(from, to, K.ins.create({ a: stamp() }));
+}
+
+/** An input method or a dead key at work: where its text starts and ends (null = none). */
+type Composing = { from: number; to: number } | null;
+const key = new state.PluginKey<Composing>("track");
+
+export const trackPlugin = new state.Plugin<Composing>({
+  key,
+  state: {
+    init: () => null,
+    apply: (tr, c) => {
+      const set = tr.getMeta(key) as Composing | undefined;
+      return set !== undefined ? set : c && { from: tr.mapping.map(c.from, -1), to: tr.mapping.map(c.to, 1) };
+    },
+  },
   props: {
     handleTextInput(v, from, to, text) {
-      if (!on.peek()) return false;
+      if (key.getState(v.state)) return false; // marked as a whole when the word is done
+      if (!on.peek()) {
+        // beside a tracked change: what is typed now is not part of it
+        const marks = v.state.storedMarks ?? v.state.doc.resolve(from).marks();
+        if (marks.some(isTracked)) v.dispatch(v.state.tr.setStoredMarks(marks.filter((m) => !isTracked(m))));
+        return false;
+      }
       const tr = v.state.tr;
       let at = from;
       if (to > from) {
@@ -65,9 +106,7 @@ export const trackPlugin = new state.Plugin({
         at = tr.mapping.map(to);
       }
       tr.insertText(text, at);
-      for (const m of tr.doc.nodeAt(at)?.marks ?? []) if (m.type === K.ins && m.attrs.a?.by !== undefined) tr.removeMark(at, at + text.length, m); // not part of another's insertion
-      tr.addMark(at, at + text.length, K.ins.create({ a: stamp() }));
-      tr.removeMark(at, at + text.length, K.del);
+      markInserted(tr, at, at + text.length);
       tr.setSelection(state.TextSelection.create(tr.doc, at + text.length));
       v.dispatch(tr);
       return true;
@@ -77,9 +116,56 @@ export const trackPlugin = new state.Plugin({
       const { from, to, empty, ranges, $from } = v.state.selection;
       const back = e.key === "Backspace";
       if (!empty) return markDeleted(v, ranges.map((r) => ({ from: r.$from.pos, to: r.$to.pos })), back ? from : to), true;
-      const len = charLen($from, back ? -1 : 1);
+      const len = reach($from, back ? -1 : 1, e.ctrlKey || e.metaKey || e.altKey);
       if (len) return markDeleted(v, [back ? { from: from - len, to: from } : { from, to: from + len }], back ? from - len : from + len), true;
-      return true; // never join blocks while tracking
+      return $from.parent.content.size > 0; // never join two texts while tracking; an empty paragraph may go
+    },
+    /** Pasted text is an insertion, and what it replaces stays, struck. */
+    handlePaste(v, _e, slice) {
+      if (!on.peek() || v.state.selection.$from.parent.type.spec.code) return false;
+      const { from, to } = v.state.selection;
+      const tr = v.state.tr;
+      if (to > from) strike(tr, from, to);
+      const at = tr.mapping.map(to), before = tr.doc.content.size;
+      tr.replaceRange(at, at, slice);
+      const end = at + tr.doc.content.size - before;
+      markInserted(tr, at, end);
+      v.dispatch(tr.setSelection(state.Selection.near(tr.doc.resolve(end), -1)).scrollIntoView().setMeta("paste", true));
+      return true;
+    },
+    handleDOMEvents: {
+      compositionstart(v) {
+        if (!on.peek()) return false;
+        const { from, to } = v.state.selection;
+        const tr = v.state.tr;
+        if (to > from) strike(tr, from, to);
+        const at = tr.mapping.map(to);
+        v.dispatch(tr.setSelection(state.TextSelection.near(tr.doc.resolve(at))).setMeta(key, { from: at, to: at }));
+        return false;
+      },
+      compositionend(v) {
+        setTimeout(() => { // the editor reads the finished word a moment later
+          const c = v.isDestroyed ? null : key.getState(v.state);
+          if (!c) return;
+          const tr = v.state.tr.setMeta(key, null);
+          if (c.to > c.from) markInserted(tr, c.from, c.to);
+          v.dispatch(tr);
+        }, 60);
+        return false;
+      },
     },
   },
 });
+
+/** Cut while tracking: the text is on the clipboard and stays here, struck. */
+export function trackedCut(tr: S.Transaction, st: S.EditorState): S.Transaction {
+  if (!on.peek() || tr.getMeta("uiEvent") !== "cut") return tr;
+  const out = st.tr;
+  const { ranges, to } = st.selection;
+  for (const r of ranges) {
+    const [a, b] = [out.mapping.map(r.$from.pos), out.mapping.map(r.$to.pos)];
+    if (ownInsert(out.doc, a, b)) out.delete(a, b);
+    else strike(out, a, b);
+  }
+  return out.setSelection(state.Selection.near(out.doc.resolve(out.mapping.map(to))));
+}

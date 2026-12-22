@@ -2,6 +2,8 @@
 import { state, view as pmView } from "../vendor/pm.js";
 import type { model as M } from "../vendor/pm.js";
 
+import { tracking, trackReplace } from "./track.ts";
+
 export type Query = { text: string; caseSensitive: boolean; word: boolean; regex: boolean };
 /** A match in text (from–to), or inside a sheet cell: `from`–`to` is then the sheet, `cell` the occurrence in its raw text. */
 export type Match = { from: number; to: number; cell?: { r: number; c: number; at: number; len: number } };
@@ -13,10 +15,21 @@ type FindState = { q: Query; matches: Match[]; cur: number };
 const key = new state.PluginKey<FindState>("find");
 const EMPTY: Query = { text: "", caseSensitive: false, word: false, regex: false };
 
+/** What a key types and what autoformat or another program made of it: straight and curly quotes, hard spaces and hyphens. */
+const ALIKE: Record<string, string> = {
+  "'": "['‘’‚]",
+  "’": "['’]",
+  '"': '["“”„]',
+  "“": '["“]',
+  "”": '["”]',
+  " ": "[ \\u00a0\\u202f\\u2009]",
+  "-": "[-\\u2010\\u2011]",
+};
+
 /** Compile a query to a global regexp, or null if empty/invalid. */
 export function compile(q: Query): RegExp | null {
   if (!q.text) return null;
-  let src = q.regex ? q.text : q.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  let src = q.regex ? q.text : q.text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['"’“”\s-]/g, (c) => ALIKE[c] ?? c);
   if (q.word) src = `(?<![\\p{L}\\p{N}_])(?:${src})(?![\\p{L}\\p{N}_])`;
   try {
     return new RegExp(src, `gu${q.caseSensitive ? "" : "i"}`);
@@ -144,6 +157,7 @@ function replaceText(tr: state.Transaction, d: M.Node, m: Match, q: Query, rep: 
   const text = replacement(q, textOf($from.parent), $from.parentOffset, m.to - m.from, rep);
   const nodes = (atoms.length ? text.split(ATOM) : [text]).flatMap((s, i) => [...(i ? atoms.splice(0, 1) : []), ...(s ? [d.type.schema.text(s, marks)] : [])]);
   nodes.push(...atoms);
+  if (tracking()) return trackReplace(tr, m.from, m.to, text.split(ATOM).join(""), marks);
   tr.replaceWith(m.from, m.to, nodes);
   return nodes.reduce((l, n) => l + n.nodeSize, 0);
 }

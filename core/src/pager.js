@@ -54,6 +54,71 @@
     if (f) return at ? y : nx;
     return at || i + h <= H - B + .5 || h > R ? y : nx;
   };
+  // a text goes on on the next sheet between its lines (2 stay together, as in print) — the same rules as the editor's paginate.ts
+  const lines = (e, z) => {
+    const y0 = e.getBoundingClientRect().top, o = [], out = [], r = document.createRange();
+    const w = document.createTreeWalker(e, 5, (n) =>
+      n.nodeType == 1 && getComputedStyle(n).float != "none" ? 2 : n.nodeType == 3 || n.matches("img,video,math") ? 1 : 3);
+    for (let n = w.nextNode(); n; n = w.nextNode()) {
+      const t = n;
+      if (t.nodeType == 1) {
+        const b = t.getBoundingClientRect();
+        if (b.height) o.push({ a: b.top, b: b.bottom, at: (g) => t.before(g) });
+        continue;
+      }
+      r.selectNodeContents(t);
+      for (const b of r.getClientRects()) {
+        if (!b.width && !b.height) continue;
+        const m = (b.top + b.bottom) / 2;
+        const find = () => {
+          let lo = 0, hi = t.length - 1;
+          while (lo < hi) {
+            const k = (lo + hi) >> 1;
+            r.setStart(t, k);
+            r.setEnd(t, k + 1);
+            const c = r.getClientRects(), l = c[c.length - 1];
+            if (l && l.bottom > m) hi = k;
+            else lo = k + 1;
+          }
+          return lo;
+        };
+        o.push({ a: b.top, b: b.bottom, find, at: (g, k) => t.splitText(k).before(g) });
+      }
+    }
+    let bt = -Infinity;
+    for (const b of o) {
+      if (b.a + (b.b - b.a) * .4 >= bt) {
+        out.push({ y: out.length ? ((b.a + bt) / 2 - y0) / z : 0, b });
+        bt = b.b;
+      } else bt = Math.max(bt, b.b);
+    }
+    return out;
+  };
+  const flow = (y, h, L, wh, f) => {
+    if (L.length < 4 || (wh && h <= R)) return { y: place(y, h, f), c: [] };
+    const a = place(y, L[2], f), c = [];
+    let top = a, from = 0;
+    for (;;) {
+      const s = Math.floor((top + L[from]) / S + 1e-6), end = s * S + H - B + .5;
+      if (top + h <= end) return { y: a, c };
+      let i = from + 1;
+      while (i < L.length && top + (L[i + 1] ?? h) <= end) i++;
+      i = Math.min(i, L.length - 2);
+      if (i < from + 2) {
+        const nx = place(y, R, f);
+        return !from && nx > a + .5 ? { y: nx, c: flow(nx, h, L, wh).c } : { y: a, c };
+      }
+      const g = (s + 1) * S + T - top - L[i];
+      c.push({ i, g });
+      top += g;
+      from = i;
+    }
+  };
+  const opens = (e) => {
+    if (e.tagName != "P") return Infinity;
+    const c = getComputedStyle(e);
+    return (parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.5) * 2;
+  };
   const gap = (e) => {
     const p = e.previousElementSibling;
     return p ? parseFloat(getComputedStyle(p).marginBottom) || 0 : 0;
@@ -65,7 +130,12 @@
   };
   const spec = new Map();
   const lay = () => {
-    let end = 0;
+    let end = 0, cuts = [];
+    for (const g of M.querySelectorAll(".jw-pg-l")) {
+      const p = g.parentNode;
+      g.remove();
+      p.normalize();
+    }
     for (let pass = 0; pass < 4; pass++) {
       const r0 = M.getBoundingClientRect(), z = r0.height / (M.offsetHeight || 1) || 1;
       const L = units(), rs = L.map((u) => u.e.getBoundingClientRect()), tp = rs.map((r) => (r.top - r0.top) / z), hs = rs.map((r) => r.height / z);
@@ -75,14 +145,24 @@
       let mv = 0, sf = 0, ch = false;
       const pu = [];
       end = 0;
+      cuts = [];
       L.forEach((u, i) => {
         const was = spec.get(u.e), nat = tp[i] - mv - (was ? was.d : 0);
         mv += was ? was.d : 0;
         const y = nat + sf;
-        const keep = /^H[1-6]$/.test(u.e.tagName) && i + 1 < L.length ? ft[i + 1] + 12 : 0;
-        const t = place(y, ft[i] + keep <= R ? ft[i] + keep : ft[i], u.f), D = t > y + .5 ? t - y + hh[i] : 0;
-        sf += D;
-        end = Math.max(end, y + D + hs[i]);
+        const keep = /^H[1-6]$/.test(u.e.tagName) && i + 1 < L.length ? Math.min(ft[i + 1], opens(L[i + 1].e)) + 12 : 0;
+        let t = place(y, ft[i] + keep <= R ? ft[i] + keep : ft[i], u.f), inn = 0;
+        if (/^(P|PRE)$/.test(u.e.tagName) && (t != y || hs[i] > R)) {
+          const ln = lines(u.e, z), f = flow(y, hs[i], ln.map((l) => l.y), u.e.tagName == "PRE", u.f);
+          t = f.y;
+          for (const c of f.c) {
+            cuts.push({ b: ln[c.i].b, g: c.g });
+            inn += c.g;
+          }
+        }
+        const D = t > y + .5 ? t - y + hh[i] : 0;
+        sf += D + inn;
+        end = Math.max(end, y + D + inn + hs[i]);
         if (D <= .5) {
           if (was) {
             spec.delete(u.e);
@@ -117,6 +197,14 @@
         p.s.d = Math.max(0, (p.e.getBoundingClientRect().top - r1) / z - p.nat - sum);
         sum += p.s.d;
       }
+    }
+    // last first: a cut splits the text it is in, and all places are looked up before
+    for (const c of cuts) c.k = c.b.find && c.b.find();
+    for (const c of cuts.reverse()) {
+      const g = document.createElement("span");
+      g.className = "jw-pg-l";
+      g.style.height = c.g + "px";
+      c.b.at(g, c.k);
     }
     const N = Math.max(1, Math.floor(Math.max(0, end + B - .5) / S) + 1);
     M.style.setProperty("--jw-book-h", N * S - G + "px");

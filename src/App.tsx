@@ -76,7 +76,8 @@ function Paper(): JSX.Element {
   const title = (doc.heading.value, docTitle(meta));
   setNodeZoom(zoom);
   onMount(() => {
-    let raf = 0;
+    let raf = 0, cost = 0;
+    let later: ReturnType<typeof setTimeout> | undefined;
     const where = () => {
       const sc = document.querySelector<HTMLElement>(".jw-canvas"), paper = sc?.firstElementChild as HTMLElement | null;
       if (!sc || !paper) return;
@@ -87,19 +88,28 @@ function Paper(): JSX.Element {
       const current = Math.min(p.total, Math.max(1, Math.floor(y / step) + 1));
       if (current !== p.current) pages.set({ ...p, current });
     };
-    const layout = () =>
+    /** Lay the pages out before the next picture; in a very long document only when typing pauses. */
+    const layout = () => {
+      clearTimeout(later);
+      if (cost > 12) later = setTimeout(frame, 150);
+      else frame();
+    };
+    const frame = () =>
       raf ||= requestAnimationFrame(() => {
         raf = 0;
         const v = getView();
         if (!v) return;
+        if (v.composing) return layout(); // the gaps would cut the word being composed
+        const t0 = performance.now();
         const total = paginate(v, box());
+        cost = performance.now() - t0;
         document.querySelector<HTMLElement>(".jw-paper")?.style.setProperty("--sheets", String(total));
         if (total !== pages.peek().total) pages.set({ ...pages.peek(), total });
         where();
       });
     onRelayout(layout); // every document change (the page box keeps its height, so ResizeObserver alone misses edits)
     const ro = new ResizeObserver(layout);
-    onCleanup(() => ro.disconnect()); // here, not after the await: onCleanup only attaches during onMount
+    onCleanup(() => (clearTimeout(later), ro.disconnect())); // here, not after the await: onCleanup only attaches during onMount
     mount(host.current!).then(() => (ro.observe(getView()!.dom), layout()));
     onCleanup(effect(() => void (doc.meta.value, doc.css.value, prefs.layout, prefs.zoom, layout())));
     const dbl = (e: MouseEvent) => {

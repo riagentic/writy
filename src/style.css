@@ -503,6 +503,15 @@ input {
   border: 0;
   background: none;
 }
+/* a text split across sheets: the gap before its next line */
+.ProseMirror .jw-pg-l {
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+.ProseMirror.jw-plain .jw-pg-l {
+  display: none;
+}
 .ProseMirror tr.jw-pg,
 .ProseMirror tr.jw-pg-head {
   pointer-events: none;

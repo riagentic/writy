@@ -14,17 +14,18 @@ body{margin:0;background:var(--bg)}
 .jw-page h1{font-size:2em}.jw-page h2{font-size:1.5em}.jw-page h3{font-size:1.2em}
 .jw-page p{margin:0 0 .8em}
 .jw-page a{color:var(--accent)}
-.jw-page img,.jw-page video{max-width:100%;height:auto}
+.jw-page img,.jw-page video{max-width:100%;height:auto;max-height:var(--room,none);object-fit:contain}
+.jw-page :is(p,h1,h2,h3,h4,h5,h6,li,th,td,dt,dd,figcaption){unicode-bidi:plaintext}
 .jw-page table{border-collapse:collapse;margin:0 0 1em}.jw-page table:not(.jw-sheet){width:100%}
 .jw-page th,.jw-page td{border:1px solid var(--line);padding:4px 8px;vertical-align:top;overflow-wrap:break-word}
 .jw-page :is(th,td)>:first-child{margin-top:0}.jw-page :is(th,td)>:last-child{margin-bottom:0}
-.jw-page th{background:var(--code);text-align:left}
+.jw-page th{background:var(--code);text-align:start}
 .jw-page table.banded tr:nth-child(even of :has(>td):not(.jw-pg)) td{background:color-mix(in srgb,var(--accent) 7%,var(--bg))}
 .jw-page table.minimal th,.jw-page table.minimal td{border-left:0;border-right:0;border-top:0}
 .jw-page table.plain th,.jw-page table.plain td{border:0}
 .jw-page caption{caption-side:bottom;color:var(--muted);font-size:.9em;padding-top:4px}
 .jw-page td.num{text-align:right;font-variant-numeric:tabular-nums}
-.jw-page blockquote{margin:0 0 1em;padding:0 1em;border-left:3px solid var(--accent);color:var(--muted)}
+.jw-page blockquote{margin:0 0 1em;padding:0 1em;border-inline-start:3px solid var(--accent);color:var(--muted)}
 .jw-page pre{background:var(--code);padding:.8em;overflow:auto;border-radius:6px}
 .jw-page code{font-family:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;font-size:.92em}
 .jw-page mark{background:var(--mark);color:inherit}
@@ -40,6 +41,7 @@ body{margin:0;background:var(--bg)}
 .jw-shape-text p{margin:0}
 .jw-comment{background:color-mix(in srgb,#f5c542 35%,transparent);border-bottom:2px solid #f5c542}
 .jw-page ins{color:#1a7f37;text-decoration:underline}.jw-page del{color:#cf222e}
+.jw-page .title{font-size:2.4em;line-height:1.15;margin:0 0 .2em}.jw-page .subtitle{font-size:1.3em;color:var(--muted);margin:0 0 1.2em}
 .jw-toc{margin:0 0 1em}.jw-toc ol{list-style:none;padding-left:0}.jw-toc .l2{padding-left:1em}.jw-toc .l3{padding-left:2em}
 .page-break{break-after:page;height:0}
 .footnotes{font-size:.9em;color:var(--muted)}
@@ -48,12 +50,13 @@ body{margin:0;background:var(--bg)}
 .jw-slide h1,.jw-slide h2{margin-top:0}
 .jw-page .notes{display:none}
 .jw-stale{position:fixed;left:0;right:0;top:0;background:#fff3cd;color:#664d03;padding:6px 12px;font:13px system-ui;z-index:9}
-@media print{.jw-book{width:auto!important;zoom:1!important}.jw-page{padding:0;max-width:none}.jw-stale{display:none}.jw-pg-sheets,.jw-pg,.jw-pg-head{display:none}}
+@media print{.jw-book{width:auto!important;zoom:1!important}.jw-page{padding:0;max-width:none}.jw-stale{display:none}.jw-pg-sheets,.jw-pg,.jw-pg-head,.jw-pg-l{display:none!important}}
 @media screen{body.jw-paged{background:var(--jw-desk,#e6e6e6);padding:24px 0 48px;--jw-shadow:var(--jw-desk-shadow,0 1px 3px rgba(0,0,0,.18),0 4px 16px rgba(0,0,0,.08))}
 @media (prefers-color-scheme:dark){body.jw-paged{background:var(--jw-desk,#3a3a3a);--jw-shadow:var(--jw-desk-shadow,0 0 0 1px rgba(0,0,0,.3),0 2px 10px rgba(0,0,0,.45))}}
 .jw-paged .jw-book{position:relative;margin:0 auto}
 .jw-paged .jw-page{position:relative;z-index:1;max-width:none;margin:0;min-height:var(--jw-book-h,auto)}
 .jw-paged [style*="--jw-mt"]{margin-top:var(--jw-mt)!important}
+.jw-pg-l{display:block}
 .jw-page tr.jw-pg>td{padding:0;border:0;background:none}
 .jw-pg-sheet{position:absolute;left:0;right:0;background:var(--bg);box-shadow:var(--jw-shadow)}
 .jw-pg-hf{position:absolute;left:0;right:0;display:flex;font:9pt/1.2 var(--font,system-ui,sans-serif);color:var(--muted);white-space:nowrap}
@@ -83,8 +86,8 @@ fn theme_css(name: &str) -> &'static str {
             ".jw-page p{text-align:justify;hyphens:auto;margin:0}",
             ".jw-page>p+p{text-indent:1.5em}",
             ".jw-page>:is(h1,h2,h3,h4,ul,ol,table,blockquote,pre,figure,div)+p{margin-top:.6em}",
-            ".jw-page td p,.jw-page li p{text-align:left}",
-            ".jw-page blockquote{border-left:0;font-style:italic;padding:0 2em}",
+            ".jw-page td p,.jw-page li p{text-align:start}",
+            ".jw-page blockquote{border:0;font-style:italic;padding:0 2em}",
             ".jw-page th{background:none;border-bottom:2px solid var(--fg)}"
         ),
         // business report: serif heads with rules, striped tables, strong header row
@@ -211,6 +214,8 @@ pub fn css(meta: &BTreeMap<String, String>, custom: &str) -> String {
     }
     let margin = if g("margin").is_empty() { "20mm" } else { g("margin") };
     let mut vars = format!("--pw:{w};--pm:{margin};");
+    let (_, high, m) = geometry(meta);
+    vars.push_str(&format!("--room:{:.1}mm;", (high - m[0] - m[2]).max(20.0))); // nothing is taller than a page's text area
     if !g("font").is_empty() {
         vars.push_str(&format!("--font:{};", g("font")));
     }

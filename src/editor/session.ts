@@ -10,13 +10,14 @@ import { type Att, para, str, walk, type X } from "../doc/xast.ts";
 import { schema } from "./schema.ts";
 import { fromPM, toPM } from "./convert.ts";
 import { isPlain, plugins, setBlockAttr } from "./setup.ts";
-import { clearFormat, list } from "./commands.ts";
+import { clearFormat, list, notesFollow } from "./commands.ts";
 import { formattingMarks, marksPlugin } from "./marks.ts";
 import { slideFitPlugin } from "./slidefit.ts";
 import { nodeViews, shapeKeys } from "./views.ts";
 import { defuse } from "../doc/safe.ts";
 import { addAtt, allAtts, getAtt, getPending, onPending, recompute, setAtts, setPending, usedAtts } from "./store.ts";
-import { trackPlugin } from "./track.ts";
+import { trackedCut, trackPlugin } from "./track.ts";
+import { fromOutside, hasText, plainText, toOutside } from "./clipboard.ts";
 import { pagesPlugin } from "./paginate.ts";
 import { highlightPlugin } from "./highlight.ts";
 import { parseTable, sheetKeys } from "./sheetview.ts";
@@ -243,7 +244,7 @@ const BLANK: X = { t: "doc", c: [para([])] };
 function makeState(d: M.Node): state.EditorState {
   return state.EditorState.create({
     doc: d,
-    plugins: plugins([trackPlugin, findPlugin, pagesPlugin, highlightPlugin, marksPlugin, slideFitPlugin, shapeKeys, sheetKeys], WORD_KEYS),
+    plugins: plugins([trackPlugin, findPlugin, pagesPlugin, highlightPlugin, marksPlugin, slideFitPlugin, shapeKeys, sheetKeys, notesFollow], WORD_KEYS),
   });
 }
 
@@ -253,8 +254,8 @@ export async function mount(el: HTMLElement): Promise<void> {
     state: makeState(toPM(BLANK)),
     nodeViews,
     attributes: { class: "jw-page jw-editor", spellcheck: "true", "aria-label": "Document" },
-    dispatchTransaction(tr) {
-      const v = view!;
+    dispatchTransaction(tr0) {
+      const v = view!, tr = trackedCut(tr0, v.state);
       v.updateState(v.state.apply(tr));
       if (tr.docChanged) changed();
       if (v.state.doc.attrs.meta !== doc.meta.peek()) doc.meta.set(v.state.doc.attrs.meta); // also after undo/redo of a page setting
@@ -266,7 +267,10 @@ export async function mount(el: HTMLElement): Promise<void> {
       }
       doc.active.set(activeOf(v.state));
     },
-    transformPasted: (slice, v) => v.dragging?.move ? slice : ownSheets(embedPasted(slice), v.state.doc),
+    transformPastedHTML: fromOutside,
+    clipboardTextSerializer: plainText,
+    clipboardSerializer: toOutside,
+    transformPasted: (slice, v) => v.dragging?.move ? slice : ownSheets(embedPasted(ownLook(slice, v.state)), v.state.doc),
     handleDOMEvents: {
       drop: (_v, e) => dropFiles(e as DragEvent),
       mousedown: (v, e) => tickBox(v, e as MouseEvent),
@@ -1045,6 +1049,13 @@ function embedPasted(slice: M.Slice): M.Slice {
   return new pmModel.Slice(map(slice.content), slice.openStart, slice.openEnd);
 }
 
+/** Paragraphs pasted into an empty one keep their look, the first too (it would only give its text). */
+const ownLook = (slice: M.Slice, st: S.EditorState): M.Slice =>
+  slice.openStart === 1 && slice.content.childCount > 1 && !st.selection.$from.parent.content.size &&
+    Object.keys(slice.content.firstChild!.attrs.a ?? {}).length
+    ? new pmModel.Slice(slice.content, 0, slice.openEnd)
+    : slice;
+
 /** A pasted copy of a sheet gets a name of its own; what was copied along with it (formulas, charts, live values) means the copy. */
 function ownSheets(slice: M.Slice, into: M.Node): M.Slice {
   const taken = new Set<string>(), names: [from: string, to: string][] = [];
@@ -1087,7 +1098,8 @@ function dropFiles(e: DragEvent): boolean {
 
 function pasteFiles(e: ClipboardEvent): boolean {
   const list = [...(e.clipboardData?.files ?? [])];
-  if (!list.length) return false;
+  // cells and text come with a picture of themselves (Excel, Word): what can be read wins
+  if (!list.length || hasText(e.clipboardData!.getData("text/html"))) return false;
   e.preventDefault();
   return insertFiles(list);
 }

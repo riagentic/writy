@@ -1,6 +1,6 @@
 // Print-layout pagination: the editor is one flow, so blocks that would cross a page edge get an extra top margin
-// (a node decoration) that moves them onto the next sheet; a long table breaks between rows. View-only — never
-// touches the document or the file.
+// (a node decoration) that moves them onto the next sheet; a paragraph breaks between its lines, a long table between
+// rows. View-only — never touches the document or the file.
 import { state, view as pmView } from "../vendor/pm.js";
 import type { model as M } from "../vendor/pm.js";
 
@@ -46,6 +46,44 @@ export function place(y: number, h: number, b: Box, force = false): number {
   if (force) return atHead ? y : next;
   if (atHead || inPage + h <= b.page - b.bottom + 0.5 || h > b.page - b.top - b.bottom) return y;
   return next;
+}
+
+/** Lines of a paragraph that stay together at a page edge (the print rules say the same: orphans and widows 2). */
+const TOGETHER = 2;
+
+/**
+ * Where a text of height `h` starts and which of its lines start a new sheet, each after a gap. `lines` = the tops of its
+ * lines from its own top (the first is 0); `whole` = text that only breaks when it is taller than a page (code). Pure.
+ */
+export function flow(y: number, h: number, lines: number[], b: Box, whole = false, force = false): { y: number; cuts: { line: number; gap: number }[] } {
+  const room = b.page - b.top - b.bottom;
+  if (lines.length < 2 * TOGETHER || (whole && h <= room)) return { y: place(y, h, b, force), cuts: [] };
+  const step = b.page + b.gap;
+  const first = place(y, lines[TOGETHER], b, force); // its first lines must fit
+  const cuts: { line: number; gap: number }[] = [];
+  let top = first, from = 0; // where line 0 would be if everything before were on this sheet; the sheet's first line
+  for (;;) {
+    const sheet = Math.floor((top + lines[from]) / step + 1e-6);
+    const end = sheet * step + b.page - b.bottom + 0.5;
+    if (top + h <= end) return { y: first, cuts };
+    let i = from + 1;
+    while (i < lines.length && top + (lines[i + 1] ?? h) <= end) i++; // line i is the first that does not fit
+    i = Math.min(i, lines.length - TOGETHER);
+    if (i < from + TOGETHER) {
+      if (!from && !cuts.length) {
+        const next = place(y, room, b, force); // too few lines would stay: all of it on the next sheet
+        if (next > first + 0.5) {
+          const rest = flow(next, h, lines, b, whole);
+          return { y: next, cuts: rest.cuts };
+        }
+      }
+      return { y: first, cuts };
+    }
+    const gap = (sheet + 1) * step + b.top - top - lines[i];
+    cuts.push({ line: i, gap });
+    top += gap;
+    from = i;
+  }
 }
 
 /** Number of sheets needed for content ending at `end` px. */
@@ -137,6 +175,69 @@ function units(v: pmView.EditorView): Unit[] {
  */
 type Spec = { m: number; d: number; hh: number; hd?: string };
 
+/** One line of a text: its top from the text's own top, and where it starts in the DOM. */
+type Line = { top: number; at: () => { node: Node; offset: number } };
+
+/** The lines of a rendered text, by the places of its letters and pictures (a floating picture is not a line). */
+function linesOf(el: HTMLElement, ratio: number): Line[] {
+  const box = el.getBoundingClientRect();
+  type Bit = { top: number; bottom: number; at: Line["at"] };
+  const bits: Bit[] = [];
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, (n) => {
+    if (n instanceof HTMLElement && (n.matches(".jw-fm, .jw-pg-l") || getComputedStyle(n).float !== "none")) return NodeFilter.FILTER_REJECT;
+    return n.nodeType === Node.TEXT_NODE || (n as Element).matches("img, video, math, [contenteditable=false]")
+      ? NodeFilter.FILTER_ACCEPT
+      : NodeFilter.FILTER_SKIP;
+  });
+  const r = document.createRange();
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const node = n;
+    if (node instanceof Element) {
+      const b = node.getBoundingClientRect(), up = node.parentNode!;
+      if (b.height) bits.push({ top: b.top, bottom: b.bottom, at: () => ({ node: up, offset: [...up.childNodes].indexOf(node as ChildNode) }) });
+      continue;
+    }
+    r.selectNodeContents(node);
+    for (const b of r.getClientRects()) {
+      if (!b.width && !b.height) continue;
+      const mid = (b.top + b.bottom) / 2;
+      bits.push({
+        top: b.top,
+        bottom: b.bottom,
+        at: () => { // the first letter on or below this line
+          let lo = 0, hi = (node as Text).length - 1;
+          while (lo < hi) {
+            const m = (lo + hi) >> 1;
+            r.setStart(node, m), r.setEnd(node, m + 1);
+            const c = r.getClientRects(), last = c[c.length - 1];
+            if (last && last.bottom > mid) hi = m;
+            else lo = m + 1;
+          }
+          return { node, offset: lo };
+        },
+      });
+    }
+  }
+  const out: Line[] = [];
+  let bottom = -Infinity;
+  for (const b of bits) {
+    if (b.top + (b.bottom - b.top) * 0.4 >= bottom) {
+      out.push({ top: out.length ? ((b.top + bottom) / 2 - box.top) / ratio : 0, at: b.at });
+      bottom = b.bottom;
+    } else bottom = Math.max(bottom, b.bottom);
+  }
+  return out;
+}
+
+/** The gap in the middle of a text that moves its next line onto the next sheet. */
+const lineGap = (pos: number, gap: number): pmView.Decoration =>
+  pmView.Decoration.widget(pos, () => {
+    const el = document.createElement("span");
+    el.className = "jw-pg-l";
+    el.style.height = `${gap}px`;
+    return el;
+  }, { side: -1, key: `jw-l:${pos}:${gap}`, ignoreSelection: true, line: gap });
+
 /** Short FNV-1a hash: tells whether the header rows a gap copies have changed. */
 const hash = (s: string) => {
   let h = 0x811c9dc5;
@@ -195,12 +296,24 @@ export function paginate(v: pmView.EditorView, b: Box | null): number {
       return u.lead && h > room ? lead(u.lead, i) : h;
     });
     const hh = list.map((u) => u.brk ? u.brk.head.reduce((s, p) => s + tall(v.nodeDOM(p)), 0) : 0);
-    return { list, tops: boxes.map((r) => (r.top - rect.top) / ratio), hs: boxes.map((r) => r.height / ratio), fits, hh };
+    return { list, ratio, tops: boxes.map((r) => (r.top - rect.top) / ratio), hs: boxes.map((r) => r.height / ratio), fits, hh };
   };
   let end = 0;
-  for (let pass = 0; pass < 4; pass++) {
+  // natural places: the gaps inside texts are left out while measuring (nothing is painted in between)
+  const plain = <T>(f: () => T): T => {
+    root.classList.add("jw-plain");
+    try {
+      return f();
+    } finally {
+      root.classList.remove("jw-plain");
+    }
+  };
+  const pass = (): boolean => {
     const old = new Map(key.getState(v.state)!.find().filter((d) => "m" in d.spec).map((d) => [d.from, d.spec as Spec]));
-    const { list, tops, hs, fits, hh } = measure();
+    const oldLines = new Map(key.getState(v.state)!.find().filter((d) => "line" in d.spec).map((d) => [d.from, d.spec.line as number]));
+    const { list, tops, hs, fits, hh, ratio } = measure();
+    let lineCount = 0;
+    let kept = 0; // line gaps that stay as they are
     const decos: pmView.Decoration[] = [];
     const pushed: { pos: number; natural: number; spec: Spec }[] = [];
     let moved = 0; // Σ real moves so far (current layout)
@@ -215,13 +328,29 @@ export function paginate(v: pmView.EditorView, b: Box | null): number {
       moved += was?.d ?? 0;
       const y = natural + shift;
       const brk = u.node.type.name === "page_break";
-      const keep = u.node.type.name === "heading" && i + 1 < list.length ? fits[i + 1] + 12 : 0; // heading stays with what follows
+      const keep = u.node.type.name === "heading" && i + 1 < list.length ? Math.min(fits[i + 1], opens(list[i + 1])) + 12 : 0; // heading stays with (the first lines of) what follows
       // a page break never moves: its marker (and the gap above it) may sit in the bottom margin (pushing it left an empty page, unlike print)
       const h = brk ? -b.bottom - b.gap : fits[i] + keep <= room ? fits[i] + keep : fits[i];
-      const target = place(y, h, b, u.force);
+      const text = u.node.type.name === "paragraph" || u.node.type.name === "code_block" ? u.dom as HTMLElement : null;
+      let target = place(y, h, b, u.force);
+      let inner = 0; // Σ gaps inside this text
+      if (text && target !== y || text && hs[i] > room) {
+        const lines = linesOf(text!, ratio);
+        const f = flow(y, hs[i], lines.map((l) => l.top), b, u.node.type.name === "code_block", u.force);
+        target = f.y;
+        for (const c of f.cuts) {
+          const { node, offset } = lines[c.line].at();
+          const pos = v.posAtDOM(node, offset), gap = Math.round(c.gap * 10) / 10;
+          if (Math.abs((oldLines.get(pos) ?? -1) - gap) <= 0.5) kept++;
+          decos.push(lineGap(pos, gap));
+          inner += c.gap;
+        }
+        lineCount += f.cuts.length;
+      }
       const D = target > y + 0.5 ? target - y + hh[i] : 0; // a moved row starts below its repeated header
       shift += D;
-      end = Math.max(end, y + D + (brk ? 0 : hs[i]));
+      shift += inner;
+      end = Math.max(end, y + D + inner + (brk ? 0 : hs[i]));
       if (D <= 0.5) return void (was && (changed = true));
       const c = was ? was.m - was.d : u.brk ? 0 : Math.max(parseFloat(getComputedStyle(u.dom as HTMLElement).marginTop) || 0, prevGap(u.dom as HTMLElement));
       const spec: Spec = { m: Math.round((c + D) * 10) / 10, d: was?.d ?? D, hh: Math.round(hh[i] * 10) / 10 };
@@ -230,19 +359,32 @@ export function paginate(v: pmView.EditorView, b: Box | null): number {
       decos.push(...(u.brk ? rowGap(u.pos, spec, u.brk) : [pmView.Decoration.node(u.pos, u.pos + u.node.nodeSize, { style: `margin-top:${spec.m}px` }, spec)]));
       pushed.push({ pos: u.pos, natural, spec });
     });
-    if (!changed && used === old.size) break;
-    v.dispatch(v.state.tr.setMeta(key, pmView.DecorationSet.create(v.state.doc, decos)).setMeta("addToHistory", false));
+    if (!changed && used === old.size && kept === lineCount && lineCount === oldLines.size) return false;
+    next = pmView.DecorationSet.create(v.state.doc, decos);
+    moves = pushed;
+    return true;
+  };
+  let next = pmView.DecorationSet.empty, moves: { pos: number; natural: number; spec: Spec }[] = [];
+  for (let n = 0; n < 4 && plain(pass); n++) {
+    v.dispatch(v.state.tr.setMeta(key, next).setMeta("addToHistory", false));
     // read back the real moves
-    const after = measure();
+    const after = plain(measure);
     const at = new Map(after.list.map((u, i) => [u.pos, after.tops[i]]));
     let sum = 0;
-    for (const p of pushed) {
+    for (const p of moves) {
       p.spec.d = Math.max(0, (at.get(p.pos) ?? p.natural) - p.natural - sum);
       sum += p.spec.d;
     }
   }
   return sheetsFor(end + b.bottom, b);
 }
+
+/** How much of a block must be on the same sheet as the heading above it: a text's first lines, else all of it. */
+const opens = (u: Unit): number => {
+  if (u.node.type.name !== "paragraph" || !(u.dom instanceof HTMLElement)) return Infinity;
+  const c = getComputedStyle(u.dom);
+  return (parseFloat(c.lineHeight) || parseFloat(c.fontSize) * 1.5) * TOGETHER;
+};
 
 /** The collapsed gap a block already has above it from its previous sibling's bottom margin. */
 const prevGap = (el: HTMLElement) => {

@@ -19,7 +19,7 @@ const LONG = "``` =meta\ntitle: Audit\nfooter: | Page {page} of {pages} |\n```\n
 Deno.test({ name: "audit 1: pages & layout", ignore: !URL_, sanitizeResources: false, sanitizeOps: false }, async (t) => {
   const p = await launch(URL_!, { width: 1300, height: 900 });
   try {
-    await t.step("1.1 real sheets; no block crosses a page edge; headings stay with their text", async () => {
+    await t.step("1.1 real sheets; no line crosses a page edge; headings stay with their text", async () => {
       await load(p, LONG);
       const n = await p.eval<number>(`document.querySelectorAll(".jw-sheet").length`);
       assert(n >= 4, `expected ≥4 sheets, got ${n}`);
@@ -30,10 +30,14 @@ Deno.test({ name: "audit 1: pages & layout", ignore: !URL_, sanitizeResources: f
         const z = paper.getBoundingClientRect().height / paper.offsetHeight;
         const sheets = [...document.querySelectorAll(".jw-sheet")].map((s) => s.getBoundingClientRect());
         const pad = parseFloat(getComputedStyle(pm).paddingTop) * z - 1;
+        const pieces = (b) => { // a paragraph that goes on on the next sheet: its lines
+          if (!b.querySelector(".jw-pg-l")) return [b.getBoundingClientRect()];
+          const r = document.createRange(); r.selectNodeContents(b);
+          return [...r.getClientRects()].filter((x) => x.height && x.height < 40);
+        };
         return [...pm.children].filter((b) => {
           if (b.matches(".jw-pagebreak")) return false; // the marker may sit in the bottom margin, as in print
-          const r = b.getBoundingClientRect();
-          return !sheets.some((s) => r.top >= s.top + pad && r.bottom <= s.bottom - pad);
+          return !pieces(b).every((r) => sheets.some((s) => r.top >= s.top + pad && r.bottom <= s.bottom - pad));
         }).map((b) => b.textContent.slice(0, 30));
       })()`);
       assertEquals(bad, []);
@@ -225,12 +229,18 @@ Deno.test({ name: "audit 1: pages & layout", ignore: !URL_, sanitizeResources: f
             const main = document.querySelector("main.jw-page"), z = main.getBoundingClientRect().height / main.offsetHeight;
             const pad = parseFloat(getComputedStyle(main).paddingTop) * z - 1;
             const all = [...document.querySelectorAll(".jw-pg-sheet")].map((s) => s.getBoundingClientRect());
-            return [...main.children].filter((b) => b.offsetHeight && !all.some((s) => b.getBoundingClientRect().top >= s.top + pad && b.getBoundingClientRect().bottom <= s.bottom - pad)).map((b) => b.textContent.slice(0, 30));
+            const pieces = (b) => { // a paragraph that goes on on the next sheet: its lines
+          if (!b.querySelector(".jw-pg-l")) return [b.getBoundingClientRect()];
+          const r = document.createRange(); r.selectNodeContents(b);
+          return [...r.getClientRects()].filter((x) => x.height && x.height < 40);
+        };
+            return [...main.children].filter((b) => b.offsetHeight && !pieces(b).every((r) => all.some((s) => r.top >= s.top + pad && r.bottom <= s.bottom - pad))).map((b) => b.textContent.slice(0, 30));
           })()`);
-          assertEquals(bad, [], "no block crosses a page edge");
+          assertEquals(bad, [], "no line crosses a page edge");
           await v.pdf(`${dir}/pages.pdf`);
           const txt = new TextDecoder().decode((await new Deno.Command("pdftotext", { args: [`${dir}/pages.pdf`, "-"], stdout: "piped" }).output()).stdout);
           const pdfN = (txt.match(/\f/g) ?? []).length;
+          assertEquals(pdfN, n, "as many pages on paper as on screen");
           assertStringIncludes(txt, `Page ${pdfN} of ${pdfN}`, "printing the file still uses real paper pages, without the screen sheets");
         } finally {
           await v.close();
@@ -1987,7 +1997,7 @@ Deno.test({ name: "audit 7: quality", ignore: !URL_, sanitizeResources: false, s
       const bad = await p.eval<number>(`(() => {
         const pm = document.querySelector(".ProseMirror"), paper = document.querySelector(".jw-paper");
         const sheets = [...document.querySelectorAll(".jw-sheet")].map((s) => s.getBoundingClientRect());
-        return [...pm.children].filter((b) => { const r = b.getBoundingClientRect(); return r.height < 900 && !sheets.some((s) => r.top >= s.top - 1 && r.bottom <= s.bottom + 1); }).length;
+        return [...pm.children].filter((b) => { const r = b.getBoundingClientRect(); return !b.querySelector(".jw-pg-l") && r.height < 900 && !sheets.some((s) => r.top >= s.top - 1 && r.bottom <= s.bottom + 1); }).length;
       })()`);
       assertEquals(bad, 0, "blocks crossing a page edge after typing");
     });

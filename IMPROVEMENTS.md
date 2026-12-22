@@ -128,24 +128,24 @@ Four independent audits plus hands-on use. Order: what loses work first, then wh
 
 | #  | Item                                                                                          | Status |
 | -- | --------------------------------------------------------------------------------------------- | ------ |
-| 1  | 🐞 Typing after a page break (line, contents …) at the document's end deleted it              | ⬜     |
-| 2  | 🐞 Text typed after tracking was switched off joined the tracked change beside it             | ⬜     |
-| 3  | 🐞 Clear formatting and the format painter changed tracked changes                            | ⬜     |
-| 4  | 🐞 IME and dead keys left junk while tracking                                                 | ⬜     |
-| 5  | 🐞 Cells pasted from Excel became a picture                                                   | ⬜     |
-| 6  | 🐞 Esc, then typing, replaced the paragraph                                                   | ⬜     |
-| 7  | 🐞 A footnote replaced the selected word; a deleted reference left its note                   | ⬜     |
-| 8  | 🐞 Backspace twice after a table emptied it                                                   | ⬜     |
-| 9  | 🐞 Resolve removed every comment at the caret                                                 | ⬜     |
-| 10 | 🐞 Enter dropped alignment, spacing, indent and the font                                      | ⬜     |
-| 11 | 🐞 Print broke pages elsewhere than the editor; blocks taller than a page ran over the margin | ⬜     |
-| 12 | 🐞 Undo took back the typing along with the autoformat                                        | ⬜     |
-| 13 | 🐞 Find missed curly quotes and hard spaces                                                   | ⬜     |
-| 14 | 🐞 Lists, titles, underline and strikethrough lost in a paste from Word / Google Docs         | ⬜     |
-| 15 | 🐞 Track changes: paste, cut, Enter and Replace all are not tracked                           | ⬜     |
-| 16 | 🐞 Copied text lost its line breaks, equations and sheets; copied HTML held the comments      | ⬜     |
-| 17 | 🐞 Formatting marks (¶) made a long document unusable (4 s per key)                           | ⬜     |
-| 18 | Enter after a ticked task; quote on / off; Arabic and Hebrew; delete from above into a table  | ⬜     |
+| 1  | 🐞 Typing after a page break (line, contents …) at the document's end deleted it              | ✅     |
+| 2  | 🐞 Text typed after tracking was switched off joined the tracked change beside it             | ✅     |
+| 3  | 🐞 Clear formatting and the format painter changed tracked changes                            | ✅     |
+| 4  | 🐞 IME and dead keys left junk while tracking                                                 | ✅     |
+| 5  | 🐞 Cells pasted from Excel became a picture                                                   | ✅     |
+| 6  | 🐞 Esc, then typing, replaced the paragraph                                                   | ✅     |
+| 7  | 🐞 A footnote replaced the selected word; a deleted reference left its note                   | ✅     |
+| 8  | 🐞 Backspace twice after a table emptied it                                                   | ✅     |
+| 9  | 🐞 Resolve removed every comment at the caret                                                 | ✅     |
+| 10 | 🐞 Enter dropped alignment, spacing, indent and the font                                      | ✅     |
+| 11 | 🐞 Print broke pages elsewhere than the editor; blocks taller than a page ran over the margin | ✅     |
+| 12 | 🐞 Undo took back the typing along with the autoformat                                        | ✅     |
+| 13 | 🐞 Find missed curly quotes and hard spaces                                                   | ✅     |
+| 14 | 🐞 Lists, titles, underline and strikethrough lost in a paste from Word / Google Docs         | ✅     |
+| 15 | 🐞 Track changes: paste, cut, Ctrl+Backspace and Replace all were not tracked                           | ✅     |
+| 16 | 🐞 Copied text lost its line breaks, equations and sheets; copied HTML held the comments      | ✅     |
+| 17 | 🐞 Formatting marks (¶) made a long document unusable (4 s per key)                           | ✅     |
+| 18 | Enter after a ticked task; quote on / off; Arabic and Hebrew; delete from above into a table  | ✅     |
 
 ### 7d — new
 

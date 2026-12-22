@@ -22,6 +22,8 @@ export function domAttrs(a: Attrs, extraClass = ""): Record<string, string> {
     indent: "margin-left",
     first: "text-indent",
     spacing: "line-height",
+    before: "margin-top",
+    after: "margin-bottom",
     width: "width",
     height: "height",
   };
@@ -32,6 +34,7 @@ export function domAttrs(a: Attrs, extraClass = ""): Record<string, string> {
     else if (k === "style") css.push(v);
     else if (k === "float") css.push(`float:${v}`);
     else if (k === "id") out.id = v;
+    else if (k === "dir") out.dir = v;
   }
   if (cls) out.class = cls;
   if (css.length) out.style = css.join(";");
@@ -266,6 +269,18 @@ const nodes: Record<string, M.NodeSpec> = {
   },
 };
 
+/** A mark another app writes as a style (Google Docs, Word). Styles of one element add up. */
+const says = (style: string, re: RegExp): M.StyleParseRule => ({ style, getAttrs: (v) => re.test(v as string) && null, consuming: false });
+
+/** Comments copied in this window, by number: the clipboard carries the number only (other apps must not get the text). */
+const copied = new Map<string, Attrs>();
+const WINDOW = Math.random().toString(36).slice(2);
+export function noted(a: Attrs): string {
+  const id = `${WINDOW}.${JSON.stringify(a).split("").reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 0x1000193) >>> 0, 0x811c9dc5).toString(36)}`;
+  copied.set(id, a);
+  return id;
+}
+
 const marks: Record<string, M.MarkSpec> = {
   link: {
     attrs: { href: { default: "" }, ...A },
@@ -285,11 +300,21 @@ const marks: Record<string, M.MarkSpec> = {
     toDOM: (): DOMOut => ["strong", 0],
   },
   mark: { attrs: A, parseDOM: [{ tag: "mark" }], toDOM: (): DOMOut => ["mark", 0] },
-  sup: { attrs: A, excludes: "sub", parseDOM: [{ tag: "sup" }], toDOM: (): DOMOut => ["sup", 0] },
-  sub: { attrs: A, excludes: "sup", parseDOM: [{ tag: "sub" }], toDOM: (): DOMOut => ["sub", 0] },
+  sup: { attrs: A, excludes: "sub", parseDOM: [{ tag: "sup" }, says("vertical-align", /^super/)], toDOM: (): DOMOut => ["sup", 0] },
+  sub: { attrs: A, excludes: "sup", parseDOM: [{ tag: "sub" }, says("vertical-align", /^sub/)], toDOM: (): DOMOut => ["sub", 0] },
   // excludes "": a tracked insertion / deletion (attrs.a.by) sits beside plain underline / strikethrough instead of replacing it
-  ins: { attrs: A, excludes: "", parseDOM: [{ tag: "ins" }, { tag: "u" }], toDOM: (m): DOMOut => ["ins", { title: m.attrs.a?.by ?? "" }, 0] },
-  del: { attrs: A, excludes: "", parseDOM: [{ tag: "del" }, { tag: "s" }], toDOM: (m): DOMOut => ["del", { title: m.attrs.a?.by ?? "" }, 0] },
+  ins: {
+    attrs: A,
+    excludes: "",
+    parseDOM: [{ tag: "ins" }, { tag: "u" }, says("text-decoration", /underline/)],
+    toDOM: (m): DOMOut => ["ins", { title: m.attrs.a?.by ?? "" }, 0],
+  },
+  del: {
+    attrs: A,
+    excludes: "",
+    parseDOM: [{ tag: "del" }, { tag: "s" }, { tag: "strike" }, says("text-decoration", /line-through/)],
+    toDOM: (m): DOMOut => ["del", { title: m.attrs.a?.by ?? "" }, 0],
+  },
   code: { attrs: A, code: true, parseDOM: [{ tag: "code" }], toDOM: (): DOMOut => ["code", 0] },
   // generic span: colour, font, size, comments, classes … several may stack
   span: {
@@ -368,6 +393,8 @@ function fidelity<T extends Spec>(specs: Record<string, T>, inline: (s: T) => bo
       priority: 100,
       getAttrs: (d: HTMLElement) => {
         const a = ownAttrs(spec.attrs!, d.dataset.jw);
+        const note = name === "span" && a ? (a.a as Attrs | undefined)?.note : undefined;
+        if (note) return copied.has(note) ? { a: copied.get(note) } : false;
         return a && name === "image" ? { ...a, src: bringAtt(a.src, d.getAttribute("src") ?? "") } : a;
       },
     };
