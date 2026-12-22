@@ -1,5 +1,9 @@
 //! Charts: numbers as the sheet shows them, axis precision, legends that stay inside the picture. Cells that switch off their column's style.
-use xcore::{file, parse::parse, sheet::cell_css};
+use xcore::{
+    file,
+    parse::parse,
+    sheet::{self, CellStyles, Sheet},
+};
 
 fn chart(kind: &str, rows: &[(&str, &str)]) -> String {
     let grid: String = rows.iter().map(|(a, b)| format!("| {a} | {b} |\n")).collect();
@@ -61,9 +65,10 @@ fn legends_stay_inside() {
 #[test]
 fn a_cell_switches_off_its_column() {
     let spec = "B:al=c bg=#fff3a3 fg=#c0392b wr bd b;B2:al=none bg=none fg=none wr=0 bd=0 b=0";
-    assert_eq!(cell_css(spec, 1, 1, 1), "font-weight:400");
-    assert!(cell_css(spec, 2, 1, 1).contains("background:#fff3a3"));
-    assert_eq!(cell_css("A1:bg=none wr=0", 0, 0, 0), "");
+    let look = CellStyles::new(spec);
+    assert_eq!(look.css(1, 1, 1), "font-weight:400");
+    assert!(look.css(2, 1, 1).contains("background:#fff3a3"));
+    assert_eq!(CellStyles::new("A1:bg=none wr=0").css(0, 0, 0), "");
 }
 
 #[test]
@@ -71,4 +76,25 @@ fn a_cell_without_its_columns_number_format() {
     let src = "{#S fmt=\"A:0.00;A2:General\"}\n``` =sheet\n| P |\n|---|\n| 80 |\n| 15 |\n```\n";
     let html = file::render_body(&parse(src), &[]);
     assert!(html.contains(">80<") && html.contains(">15.00<"), "{html}");
+}
+
+#[test]
+fn chart_of_a_quoted_sheet_and_of_too_many_rows() {
+    let html = |data: &str| {
+        file::render_body(
+            &parse(&format!("{{#2026}}\n``` =sheet\n| L | V |\n|---|---|\n| a | 3 |\n```\n\n{{type=bar data=\"{data}\"}}\n::: chart\n:::\n")),
+            &[],
+        )
+    };
+    assert!(html("'2026'!A1:B2").contains("a: 3"));
+    assert!(html("2026!A1:B1048576").len() < 10_000, "no further than the sheet goes");
+    assert!(html("#REF!").contains("its cells were deleted"));
+}
+
+#[test]
+fn formats_with_two_parts_and_sheet_names_in_any_case() {
+    let s = Sheet { id: "Sales".into(), rows: vec![vec!["-5".into(), "0.5".into()]], head: 0, fmt: "A:0.00;(0.00);B1:0%".into() };
+    let r = sheet::evaluate(std::slice::from_ref(&s));
+    assert_eq!(r.values["Sales"][0], ["(5.00)", "50%"]);
+    assert_eq!(sheet::lookup(&r, &[s], "sales!B1").as_deref(), Some("50%"));
 }

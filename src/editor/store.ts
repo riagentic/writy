@@ -51,7 +51,7 @@ export function urlFor(src: string): { url: string; mime: string } {
 // ── live calculation ──
 let calc: SheetOut = { values: {}, numeric: {} };
 let sheets: SheetIn[] = [];
-const subs = new Set<() => void>();
+const subs = new Set<(sheets: boolean) => void>();
 
 export function sheetsOf(doc: M.Node): SheetIn[] {
   const out: SheetIn[] = [];
@@ -62,21 +62,23 @@ export function sheetsOf(doc: M.Node): SheetIn[] {
   return out;
 }
 
-let lastKey = "";
+const same = (a: SheetIn[], b: SheetIn[]): boolean =>
+  a.length === b.length && a.every((x, i) => x.rows === b[i].rows && x.id === b[i].id && x.head === b[i].head && x.fmt === b[i].fmt);
+
+/** Work the sheets out again when one changed (rows are never edited in place, so the same rows are the same sheet). */
 export function recompute(doc: M.Node): void {
-  const s = sheetsOf(doc);
-  const key = JSON.stringify(s);
-  if (key !== lastKey) {
-    lastKey = key;
+  const s = sheetsOf(doc), changed = !same(s, sheets);
+  if (changed) {
     sheets = s;
     calc = s.length ? sheetsEval(s) : { values: {}, numeric: {} };
   }
-  for (const f of subs) f();
+  for (const f of subs) f(changed);
 }
 
 export const calcResult = (): SheetOut => calc;
 export const currentSheets = (): SheetIn[] => sheets;
-export function subscribe(f: () => void): () => void {
+/** Called after every pause in editing; `sheets` = a value in a sheet may be another one now. */
+export function subscribe(f: (sheets: boolean) => void): () => void {
   subs.add(f);
   return () => subs.delete(f);
 }

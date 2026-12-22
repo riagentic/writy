@@ -34,7 +34,10 @@ export function parseTable(text: string): string[][] {
 }
 
 /** Clipboard text → rows: tabs separate cells (as spreadsheets copy them); a comma is text or a decimal comma. */
-export const parsePaste = (text: string): string[][] => text.includes("\t") ? parseTable(text) : text.split("\n").map((l) => [l]);
+export const parsePaste = (text: string): string[][] =>
+  text.includes("\t") ? parseTable(text) : /^"(?:[^"]|"")*\n(?:[^"]|"")*"$/.test(text) // one cell with line breaks, as Excel writes it
+    ? [[text.slice(1, -1).replace(/""/g, '"')]]
+    : text.split("\n").map((l) => [l]);
 
 /** The decimal separator of the reader's locale ("." or ","). */
 let dec = "";

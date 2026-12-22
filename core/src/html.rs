@@ -454,6 +454,7 @@ impl<'a> Ctx<'a> {
             }
             o.push_str("</colgroup>");
         }
+        let look = sheet::CellStyles::new(&styles);
         for (r, row) in rows.iter().enumerate() {
             o.push_str("<tr>");
             for (ci, raw) in row.iter().enumerate() {
@@ -461,7 +462,7 @@ impl<'a> Ctx<'a> {
                 let num = nums.get(r).and_then(|x| x.get(ci)).copied().unwrap_or(false);
                 let t = if r < head { "th" } else { "td" };
                 let cls = if num && r >= head { " class=\"num\"" } else { "" };
-                let css = if styles.is_empty() { String::new() } else { sheet::cell_css(&styles, r, ci, head) };
+                let css = look.css(r, ci, head);
                 let style = if css.is_empty() { String::new() } else { format!(" style=\"{css}\"") };
                 o.push_str(&format!("<{t}{cls}{style}>{}</{t}>", esc(&v)));
             }
@@ -477,14 +478,19 @@ impl<'a> Ctx<'a> {
         let Some(range) = a.get("data") else {
             return "<div class=\"jw-chart\">chart: missing data=</div>".into();
         };
+        if range.contains("#REF!") {
+            return "<div class=\"jw-chart\">chart: its cells were deleted</div>".into();
+        }
         let (sid, rng) = match range.split_once('!') {
-            Some((s, r)) => (s.to_string(), r.to_string()),
+            Some((s, r)) => (s.trim_matches('\'').to_string(), r.to_string()),
             None => (self.sheets.first().map(|s| s.id.clone()).unwrap_or_default(), range.clone()),
         };
         let Some(vals) = self.calc.values.get(&sid) else {
             return format!("<div class=\"jw-chart\">chart: no sheet {}</div>", esc(&sid));
         };
         let (r0, c0, r1, c1) = parse_range(&rng).unwrap_or((0, 0, vals.len().saturating_sub(1), 1));
+        // no further than the sheet goes
+        let (r1, c1) = (r1.min(vals.len().saturating_sub(1)), c1.min(vals.iter().map(Vec::len).max().unwrap_or(1).saturating_sub(1)));
         let cell = |r: usize, c: usize| vals.get(r).and_then(|x| x.get(c)).cloned().unwrap_or_default();
         let num = |s: String| chart_num(&s);
         let series: Vec<String> = (c0 + 1..=c1).map(|c| cell(r0, c)).collect();

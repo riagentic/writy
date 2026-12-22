@@ -878,7 +878,7 @@ Deno.test({ name: "audit 3: insert", ignore: !URL_, sanitizeResources: false, sa
       assertEquals(await p.eval<string>(`document.querySelector(".jw-calc").textContent`), "8.5");
       await p.click('.jw-sheet-grid th[data-c="3"]');
       await p.eval(
-        `(() => { const s = document.querySelector('[aria-label="Number format"]'); s.value = '#,##0.00 "€"'; s.dispatchEvent(new Event("change")); })()`,
+        `(() => { const s = document.querySelector('[aria-label="Number format"]'); s.value = '#,##0.00 "€"'; s.dispatchEvent(new Event("input", { bubbles: true })); })()`,
       );
       await wait(300);
       assertEquals(await cell(4, 3), "8.50 €");
@@ -927,8 +927,12 @@ Deno.test({ name: "audit 3: insert", ignore: !URL_, sanitizeResources: false, sa
       assertStringIncludes(await css(1, 0), "font-weight: 700", "Ctrl+B bolds the cell");
       assertEquals(await p.eval<string>(`document.querySelector('[aria-label="Bold (Ctrl+B)"]').getAttribute("aria-pressed")`), "true");
       await p.click('.jw-sheet-grid th[data-c="1"]');
-      await p.eval(`(() => { const s = document.querySelector('[aria-label="Cell fill"]'); s.value = "#fff3a3"; s.dispatchEvent(new Event("change")); })()`);
-      await p.eval(`(() => { const s = document.querySelector('[aria-label="Align"]'); s.value = "c"; s.dispatchEvent(new Event("change")); })()`);
+      await p.eval(
+        `(() => { const s = document.querySelector('[aria-label="Cell fill"]'); s.value = "#fff3a3"; s.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+      );
+      await p.eval(
+        `(() => { const s = document.querySelector('[aria-label="Align"]'); s.value = "c"; s.dispatchEvent(new Event("input", { bubbles: true })); })()`,
+      );
       await wait(150);
       assertStringIncludes(await css(2, 1), "background: rgb(255, 243, 163)", "a column fill colours its body cells");
       assertStringIncludes(await src(p), 'cells="A2:b;B:al=c bg=#fff3a3"');

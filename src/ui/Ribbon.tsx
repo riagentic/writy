@@ -1,6 +1,6 @@
 // The Word-style ribbon: File · Home · Insert · Document · Review · View, and a tab for what is selected.
 import type { JSX } from "aio";
-import { onCleanup, onMount, useLocal, useRef } from "aio/air";
+import { effect, onCleanup, onMount, useLocal, useRef } from "aio/air";
 import { Icon } from "./icons.tsx";
 import { prefs } from "../cell/prefs.ts";
 import * as C from "../editor/commands.ts";
@@ -9,6 +9,7 @@ import { ask, form } from "./dialog.ts";
 import { addComment, cutCopy, editLink, paste, showStats, stepNote, toggleTrack } from "./actions.ts";
 import { setFormattingMarks } from "../editor/marks.ts";
 import { tracking } from "../editor/track.ts";
+import { activeSheet, CELL_FILLS, CELL_INKS, FORMATS, type SheetView } from "../editor/sheetview.ts";
 import { editSelectedShape } from "../editor/views.ts";
 import {
   attachFile,
@@ -58,7 +59,7 @@ const TAB_TIPS: Record<string, string> = {
   Document: "Document: saved in the file — how it looks everywhere (this editor, a web browser, print)",
   View: "View: how this app looks and works for you — never saved in the document",
 };
-const CTX = ["Table", "Shape", "Picture"];
+const CTX = ["Sheet", "Table", "Shape", "Picture"];
 const SHAPES = [["rect", "Rectangle"], ["roundrect", "Rounded rectangle"], ["ellipse", "Oval"], ["arrow", "Arrow"], ["line", "Line"]] as const;
 
 const keep = (e: MouseEvent) => e.preventDefault(); // keep the caret in the document
@@ -329,6 +330,141 @@ function Insert(): JSX.Element {
           />
           <Btn icon="notes" label="Speaker notes (shown only in the presenter view)" text="Notes" onClick={withView(C.insertNotes)} />
         </div>
+      </Group>
+    </div>
+  );
+}
+
+/** A list of values for the selected cells; one that is not in the list shows itself. */
+function CellPick(p: { label: string; value: string; options: [string, string][]; wide?: boolean; onPick: (v: string) => void }): JSX.Element {
+  const own = p.value && !p.options.some(([, val]) => val === p.value);
+  return (
+    <select
+      class={`jw-select${p.wide ? " wide" : ""}`}
+      aria-label={p.label}
+      title={p.label}
+      value={p.value}
+      style={{ boxShadow: p.value.startsWith("#") ? `inset 4px 0 0 ${p.value}` : "" }}
+      onChange={(e: Event) => p.onPick((e.target as HTMLSelectElement).value)}
+    >
+      {p.options.map(([name, val]) => <option key={val} value={val}>{name}</option>)}
+      {own ? <option key={p.value} value={p.value}>{`Custom ${p.value}`}</option> : null}
+    </select>
+  );
+}
+
+/** Contextual tab while the cell cursor is in a sheet. */
+function SheetTab(): JSX.Element {
+  const t = activeSheet.value;
+  if (!t) return <div class="jw-tab-body" />;
+  const { sheet, style } = t;
+  const act = (f: (s: SheetView) => unknown) => () => sheet.act(f);
+  const text = (label: string, name: string, f: (s: SheetView) => unknown) => (
+    <button type="button" class="jw-btn text" aria-label={label} title={label} onMouseDown={keep} onClick={act(f)}>{name}</button>
+  );
+  return (
+    <div class="jw-tab-body">
+      <Group title="Calculate">
+        <Btn
+          big
+          icon="sigma"
+          label="AutoSum (Alt+=)"
+          text="Sum"
+          tip="AutoSum (Alt+=): add up the numbers above or to the left"
+          onClick={act((s) => s.autoSum())}
+        />
+        <Btn
+          big
+          icon="chart"
+          label="Chart from the selected cells (first column = labels, first row = series names)"
+          text="Chart"
+          onClick={act((s) => s.chart())}
+        />
+      </Group>
+      <Group title="Number">
+        <div class="jw-stack">
+          <CellPick
+            wide
+            label="Number format"
+            value={t.format}
+            options={[...FORMATS, ["Custom…", "*"]]}
+            onPick={(code) => sheet.pickFormat(code)}
+          />
+          <div class="jw-row">
+            {text("More decimals", ".0+", (s) => s.decimals(1))}
+            {text("Fewer decimals", ".0−", (s) => s.decimals(-1))}
+          </div>
+        </div>
+      </Group>
+      <Group title="Cells">
+        <div class="jw-stack">
+          <div class="jw-row">
+            <Btn icon="bold" label="Bold (Ctrl+B)" on={style.b ?? false} onClick={act((s) => s.toggle("b"))} />
+            <Btn icon="italic" label="Italic (Ctrl+I)" on={!!style.i} onClick={act((s) => s.toggle("i"))} />
+            <Btn
+              icon="wrap"
+              label="Wrap text: long text breaks onto more lines inside the cell"
+              text="Wrap"
+              on={!!style.wr}
+              onClick={act((s) => s.toggle("wr"))}
+            />
+            <Btn
+              icon="table"
+              label="Borders: lines around each selected cell (shown in print and the saved file)"
+              text="Borders"
+              on={!!style.bd}
+              onClick={act((s) => s.toggle("bd"))}
+            />
+          </div>
+          <div class="jw-row">
+            <CellPick
+              label="Align"
+              value={style.al ?? ""}
+              options={[["Align", ""], ["Left", "l"], ["Center", "c"], ["Right", "r"]]}
+              onPick={(al) => sheet.act((s) => s.restyle({ al: (al || null) as typeof style.al | null }))}
+            />
+            <CellPick label="Cell fill" value={style.bg ?? ""} options={CELL_FILLS} onPick={(bg) => sheet.act((s) => s.restyle({ bg: bg || null }))} />
+            <CellPick label="Text colour" value={style.fg ?? ""} options={CELL_INKS} onPick={(fg) => sheet.act((s) => s.restyle({ fg: fg || null }))} />
+          </div>
+        </div>
+      </Group>
+      <Group title="Insert">
+        <div class="jw-stack">
+          <Btn icon="rowadd" label="Insert a row below (formulas follow)" text="Row" onClick={act((s) => s.structure("row", s.rect().r1 + 1, 1))} />
+          <Btn
+            icon="coladd"
+            label="Insert a column to the right (formulas follow)"
+            text="Column"
+            onClick={act((s) => s.structure("col", s.rect().c1 + 1, 1))}
+          />
+        </div>
+      </Group>
+      <Group title="Delete">
+        <div class="jw-stack">
+          <Btn icon="x" label="Delete the selected rows" text="Row" onClick={act((s) => s.structure("row", s.rect().r0, s.rect().r0 - s.rect().r1 - 1))} />
+          <Btn
+            icon="x"
+            label="Delete the selected columns"
+            text="Column"
+            onClick={act((s) => s.structure("col", s.rect().c0, s.rect().c0 - s.rect().c1 - 1))}
+          />
+        </div>
+      </Group>
+      <Group title="Data">
+        <div class="jw-cols2">
+          <Btn
+            icon="sortup"
+            label="Sort rows by this column, smallest first (header and a totals row stay put)"
+            text="A→Z"
+            onClick={act((s) => s.sort(1))}
+          />
+          <Btn icon="header" label="Show the first row as a header" text="Header row" on={t.head} onClick={act((s) => s.toggleHead())} />
+          <Btn icon="sortdown" label="Sort rows by this column, largest first" text="Z→A" onClick={act((s) => s.sort(-1))} />
+          <Btn icon="export" label="Save this sheet as a .csv file" text="Save CSV" onClick={act((s) => s.csv())} />
+        </div>
+      </Group>
+      <Group title="Sheet">
+        <Btn big icon="trash" label="Delete this sheet (Ctrl+Z brings it back)" text="Delete" onClick={act((s) => s.remove())} />
       </Group>
     </div>
   );
@@ -801,6 +937,15 @@ function tabKeys(e: KeyboardEvent) {
 
 export default function Ribbon(): JSX.Element {
   const [tab, setTab] = useLocal<string>("Home");
+  // a sheet needs its own tools: they come with it, and the tab from before returns when the page has the cursor again
+  const before = useRef("");
+  effect(() => {
+    const on = !!activeSheet.value;
+    if (on && !before.current) (before.current = tabNow.current, setTab("Sheet"));
+    else if (!on && before.current) (tabNow.current === "Sheet" && setTab(before.current), before.current = "");
+  });
+  const tabNow = useRef(tab);
+  tabNow.current = tab;
   const [peek, setPeek] = useLocal(false); // collapsed ribbon: a tab click shows it until the next command
   const root = useRef<HTMLElement | null>(null);
   onMount(() => {
@@ -809,7 +954,7 @@ export default function Ribbon(): JSX.Element {
     onCleanup(() => removeEventListener("pointerdown", away, true));
   });
   const act = doc.active.value;
-  const ctx = act.node === "shape" ? "Shape" : act.node === "image" ? "Picture" : act.table ? "Table" : "";
+  const ctx = activeSheet.value ? "Sheet" : act.node === "shape" ? "Shape" : act.node === "image" ? "Picture" : act.table ? "Table" : "";
   const tabs: string[] = [...TABS, ...(ctx ? [ctx] : [])];
   const cur = CTX.includes(tab) && tab !== ctx ? "Home" : tab;
   return (
@@ -883,6 +1028,8 @@ export default function Ribbon(): JSX.Element {
               ? <DocumentTab />
               : cur === "Review"
               ? <Review />
+              : cur === "Sheet"
+              ? <SheetTab />
               : cur === "Table"
               ? <TableTools />
               : cur === "Shape"

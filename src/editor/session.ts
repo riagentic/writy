@@ -19,8 +19,8 @@ import { addAtt, allAtts, getAtt, recompute, setAtts, usedOf } from "./store.ts"
 import { trackPlugin } from "./track.ts";
 import { pagesPlugin } from "./paginate.ts";
 import { highlightPlugin } from "./highlight.ts";
-import { parseTable } from "./sheetview.ts";
-import { fromCalc, sheetIdOf } from "./refs.ts";
+import { parseTable, sheetKeys } from "./sheetview.ts";
+import { fromCalc, renameRefs, sheetIdOf } from "./refs.ts";
 import { textStats } from "./stats.ts";
 import { findPlugin } from "./find.ts";
 import { ask, choose, toast } from "../ui/dialog.ts";
@@ -180,7 +180,7 @@ const BLANK: X = { t: "doc", c: [para([])] };
 function makeState(d: M.Node): state.EditorState {
   return state.EditorState.create({
     doc: d,
-    plugins: plugins([trackPlugin, findPlugin, pagesPlugin, highlightPlugin, marksPlugin, slideFitPlugin, shapeKeys], WORD_KEYS),
+    plugins: plugins([trackPlugin, findPlugin, pagesPlugin, highlightPlugin, marksPlugin, slideFitPlugin, shapeKeys, sheetKeys], WORD_KEYS),
   });
 }
 
@@ -203,7 +203,7 @@ export async function mount(el: HTMLElement): Promise<void> {
       }
       doc.active.set(activeOf(v.state));
     },
-    transformPasted: embedPasted,
+    transformPasted: (slice, v) => v.dragging?.move ? slice : ownSheets(embedPasted(slice), v.state.doc),
     handleDOMEvents: {
       drop: (_v, e) => dropFiles(e as DragEvent),
       mousedown: (v, e) => tickBox(v, e as MouseEvent),
@@ -970,6 +970,38 @@ function embedPasted(slice: M.Slice): M.Slice {
       const m = /^data:([^;,]+);base64,(.*)$/s.exec(n.type === schema.nodes.image ? n.attrs.src : "");
       if (m) kids.push(n.type.create({ ...n.attrs, src: addAtt(`pasted.${m[1].split("/")[1] ?? "bin"}`, m[1], m[2]) }, n.content, n.marks));
       else kids.push(n.copy(map(n.content)));
+    });
+    return pmModel.Fragment.fromArray(kids);
+  };
+  return new pmModel.Slice(map(slice.content), slice.openStart, slice.openEnd);
+}
+
+/** A pasted copy of a sheet gets a name of its own; what was copied along with it (formulas, charts, live values) means the copy. */
+function ownSheets(slice: M.Slice, into: M.Node): M.Slice {
+  const taken = new Set<string>(), names: [from: string, to: string][] = [];
+  into.descendants((n) => void (n.type === schema.nodes.sheet && taken.add(n.attrs.id.toLowerCase())));
+  slice.content.descendants((n) => {
+    if (n.type !== schema.nodes.sheet || !taken.has(n.attrs.id.toLowerCase())) return;
+    const base = n.attrs.id.replace(/_\d+$/, "");
+    let i = 2;
+    while (taken.has(`${base}_${i}`.toLowerCase())) i++;
+    taken.add(`${base}_${i}`.toLowerCase());
+    names.push([n.attrs.id, `${base}_${i}`]);
+  });
+  if (!names.length) return slice;
+  const say = (f: string) => names.reduce((s, [from, to]) => renameRefs(s, from, to), f);
+  const map = (f: M.Fragment): M.Fragment => {
+    const kids: M.Node[] = [];
+    f.forEach((n) => {
+      const a = n.attrs;
+      const attrs = n.type === schema.nodes.sheet
+        ? { ...a, id: names.find(([from]) => from === a.id)?.[1] ?? a.id, rows: a.rows.map((r: string[]) => r.map(say)) }
+        : n.type === schema.nodes.chart && a.data
+        ? { ...a, data: say(`=${a.data}`).slice(1) }
+        : n.type === schema.nodes.calc && a.ref
+        ? { ...a, ref: say(`=${a.ref}`).slice(1) }
+        : null;
+      kids.push(attrs ? n.type.create(attrs, n.content, n.marks) : n.isText ? n : n.copy(map(n.content)));
     });
     return pmModel.Fragment.fromArray(kids);
   };

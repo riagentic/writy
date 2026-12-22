@@ -1,7 +1,7 @@
 // Sheet cell styles (pure). Stored on the sheet as `cells="B2:b bg=#fff3a3;C:al=r"`: a target (a column, for every body row,
 // or one cell) and its tokens. Later rules win per property; a cell rule beats its column (`bg=none`, `wr=0` … switch the
 // column's setting off). core/src/sheet.rs reads the same text.
-import { colIndex } from "./refs.ts";
+import { colLetters } from "./refs.ts";
 
 export type Style = { b?: boolean; i?: boolean; al?: "l" | "c" | "r" | "none"; fg?: string; bg?: string; wr?: boolean; bd?: boolean };
 export type Patch = { [K in keyof Style]?: Style[K] | null };
@@ -43,16 +43,20 @@ export function writeStyles(rules: Rule[]): string {
   }).filter(Boolean).join(";");
 }
 
+/** Rules by target, later ones over earlier ones (kept per rule list: a grid asks for every cell). */
+const byTarget = new WeakMap<Rule[], Map<string, Style>>();
+const merged = (rules: Rule[]): Map<string, Style> => {
+  const m = new Map<string, Style>();
+  for (const [t, s] of rules) m.set(t, { ...m.get(t), ...s });
+  return m;
+};
+
 /** The style a cell shows: column rules (body rows only), then its own rules. */
 export function styleAt(rules: Rule[], r: number, c: number, head: number): Style {
-  const out: Style = {};
-  for (const pass of ["col", "cell"] as const) {
-    for (const [t, s] of rules) {
-      const m = TARGET.exec(t)!;
-      if (colIndex(m[1]) !== c) continue;
-      if (pass === "col" ? !m[2] && r >= head : m[2] && +m[2] - 1 === r) Object.assign(out, s);
-    }
-  }
+  let m = byTarget.get(rules);
+  if (!m) byTarget.set(rules, m = merged(rules));
+  const col = colLetters(c);
+  const out: Style = { ...(r >= head ? m.get(col) : null), ...m.get(`${col}${r + 1}`) };
   for (const k of ["al", "fg", "bg", "wr", "bd"] as const) if (out[k] === OFF[k]) delete out[k];
   return out;
 }
@@ -62,23 +66,23 @@ export function styleAt(rules: Rule[], r: number, c: number, head: number): Styl
  * also clears that property from its cells.
  */
 export function applyStyle(s: string, targets: string[], patch: Patch): string {
-  const rules = parseStyles(s);
+  const rules = merged(parseStyles(s));
   const keys = Object.keys(patch) as (keyof Style)[];
   for (const t of targets) {
-    if (!TARGET.exec(t)![2]) {
+    const col = TARGET.exec(t)![1];
+    if (t === col) {
       for (const [rt, st] of rules) if (rt !== t && TARGET.exec(rt)![1] === t) keys.forEach((k) => delete st[k]);
     }
-    const col = TARGET.exec(t)![1];
-    let rule = rules.find(([rt]) => rt === t);
-    if (!rule) rules.push(rule = [t, {}]);
+    const st = rules.get(t) ?? {};
+    rules.set(t, st);
     for (const k of keys) {
-      const off = t !== col && rules.some(([rt, st]) => rt === col && st[k] !== undefined);
+      const off = t !== col && rules.get(col)?.[k] !== undefined;
       const v = patch[k] ?? (off ? OFF[k] : null);
-      if (v === null) delete rule[1][k];
-      else (rule[1] as Record<string, unknown>)[k] = v;
+      if (v === null) delete st[k];
+      else (st as Record<string, unknown>)[k] = v;
     }
   }
-  return writeStyles(rules);
+  return writeStyles([...rules]);
 }
 
 /** Inline CSS for a style. */
@@ -94,9 +98,13 @@ export function styleCss(s: Style): string {
   ].filter(Boolean).join(";");
 }
 
+/** `C:0.00;D2:0%` → its rules. A number format may hold a `;` itself (`0.00;(0.00)`): only one before a target ends a rule. */
+export const splitRules = (spec: string): string[] =>
+  String(spec || "").split(/;(?=\s*[A-Z]{1,3}\d*:)/).map((x) => x.trim().replace(/;$/, "")).filter((x) => x.includes(":"));
+
 /** Cell targets follow rows that moved (`to[from]` = new 0-based row; sorting). Works for `cells` and `fmt` alike. */
 export function moveRows(spec: string, to: Map<number, number>): string {
-  return String(spec || "").split(";").filter(Boolean).map((rule) => {
+  return splitRules(spec).map((rule) => {
     const m = /^([A-Z]{1,3})(\d+):/.exec(rule);
     const r = m ? to.get(+m[2] - 1) : undefined;
     return m && r !== undefined ? `${m[1]}${r + 1}${rule.slice(m[0].length - 1)}` : rule;

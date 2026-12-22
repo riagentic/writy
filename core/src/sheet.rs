@@ -199,6 +199,23 @@ pub fn set_timezone(tz: &str) {
     }
 }
 
+/// The rules of `C:0.00;D2:0%`. A number format may hold a `;` itself (`0.00;(0.00)`): only one before a target ends a rule.
+fn rules(spec: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = vec![];
+    let mut from = 0;
+    for (i, _) in spec.match_indices(';') {
+        let next = &spec[i + 1..];
+        let starts = next.trim().is_empty() || next.split_once(':').is_some_and(|(t, _)| parse_target(t.trim()).is_some());
+        if starts {
+            out.push(&spec[from..i]);
+            from = i + 1;
+        }
+    }
+    out.push(&spec[from..]);
+    out.retain(|r| !r.trim().is_empty());
+    out
+}
+
 /// Excel's limits on length and nesting, and one on operators (IronCalc recurses on all three).
 const MAX_FORMULA: usize = 8192;
 const MAX_NESTING: usize = 64;
@@ -250,7 +267,7 @@ pub fn evaluate(sheets: &[Sheet]) -> Result {
                 }
             }
         }
-        for rule in sh.fmt.split(';').filter(|x| !x.trim().is_empty()) {
+        for rule in rules(&sh.fmt) {
             let Some((target, fmt)) = rule.split_once(':') else {
                 continue;
             };
@@ -292,7 +309,11 @@ pub fn lookup(res: &Result, sheets: &[Sheet], r: &str) -> Option<String> {
         None => (sheets.first()?.id.clone(), r),
     };
     let (row, col) = parse_target(cell.trim().trim_start_matches('$').replace('$', "").as_str())?;
-    res.values.get(&sid)?.get(row?)?.get(col).cloned()
+    let vals = res.values.get(&sid).or_else(|| {
+        let id = sid.to_lowercase(); // like formulas: `sales!A1` is on the sheet Sales
+        res.values.iter().find(|(k, _)| k.to_lowercase() == id).map(|(_, v)| v)
+    })?;
+    vals.get(row?)?.get(col).cloned()
 }
 
 /// Refresh the cached text of every `[x]{calc="ref"}` span.
@@ -311,20 +332,29 @@ pub fn refresh(doc: &mut Node, res: &Result, sheets: &[Sheet]) {
 
 /// Inline CSS per cell from `cells="C:al=r bg=#fff3a3;C2:b"` (see src/editor/cellstyle.ts): column rules cover body rows,
 /// cell rules win, later rules win per property. Unknown tokens and non-hex colours are dropped, so the CSS is always safe.
-pub fn cell_css(spec: &str, r: usize, c: usize, head: usize) -> String {
-    let mut props: Vec<(&str, String)> = vec![];
-    for pass in [false, true] {
-        for rule in spec.split(';') {
-            let Some((t, body)) = rule.split_once(':') else {
-                continue;
-            };
-            let Some((row, col)) = parse_target(t.trim()) else {
-                continue;
-            };
-            let hit = col == c && if pass { row == Some(r) } else { row.is_none() && r >= head };
-            if !hit {
-                continue;
+pub struct CellStyles<'a>(BTreeMap<(Option<usize>, usize), Vec<&'a str>>);
+
+impl<'a> CellStyles<'a> {
+    pub fn new(spec: &'a str) -> Self {
+        let mut m: BTreeMap<_, Vec<&str>> = BTreeMap::new();
+        for (t, body) in spec.split(';').filter_map(|rule| rule.split_once(':')) {
+            if let Some(target) = parse_target(t.trim()) {
+                m.entry(target).or_default().push(body);
             }
+        }
+        Self(m)
+    }
+
+    pub fn css(&self, r: usize, c: usize, head: usize) -> String {
+        let of = |target| self.0.get(&target).into_iter().flatten().copied();
+        css_of(of((None, c)).filter(|_| r >= head).chain(of((Some(r), c))))
+    }
+}
+
+fn css_of<'a>(bodies: impl Iterator<Item = &'a str>) -> String {
+    let mut props: Vec<(&str, String)> = vec![];
+    for body in bodies {
+        {
             for tok in body.split_whitespace() {
                 let (k, v) = tok.split_once('=').unwrap_or((tok, ""));
                 let hex = v.len() >= 4 && v.len() <= 9 && v.starts_with('#') && v[1..].chars().all(|ch| ch.is_ascii_hexdigit());

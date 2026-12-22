@@ -4,7 +4,7 @@ import * as C from "../editor/commands.ts";
 import { io } from "../editor/io.ts";
 import { colLetters } from "../editor/refs.ts";
 import { getView, insertMediaFromPath, metaGet, metaSet } from "../editor/session.ts";
-import { lastRange } from "../editor/sheetview.ts";
+import { enterSheet, lastRange } from "../editor/sheetview.ts";
 import { addAtt } from "../editor/store.ts";
 import { chartForm } from "../editor/views.ts";
 import { ask, form, toast } from "./dialog.ts";
@@ -120,7 +120,9 @@ export async function setAuthor() {
 
 export function insertSheet(): void {
   const view = v();
-  if (view) C.insertSheet(view, sheetId());
+  if (!view) return;
+  C.insertSheet(view, sheetId());
+  enterSheet(view);
 }
 
 /** An arrow or line from the top left; other shapes take their default size. */

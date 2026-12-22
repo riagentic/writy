@@ -825,7 +825,6 @@ figure.jw-div > p:last-child:not(:only-child):not(:has(img)) {
   background: var(--bg);
   color: var(--fg);
 }
-.jw-sheet-tools,
 .jw-sheet-fbar {
   display: flex;
   flex-wrap: wrap;
@@ -834,12 +833,6 @@ figure.jw-div > p:last-child:not(:only-child):not(:has(img)) {
   padding: 4px 6px;
   border-bottom: 1px solid var(--line);
   background: var(--code);
-}
-.jw-sheet-sep {
-  width: 1px;
-  align-self: stretch;
-  margin: 2px 2px;
-  background: var(--line);
 }
 .jw-sheet-name {
   field-sizing: content;
@@ -946,8 +939,8 @@ figure.jw-div > p:last-child:not(:only-child):not(:has(img)) {
 .jw-col-grip {
   position: absolute;
   top: 0;
-  right: -3px;
-  width: 6px;
+  right: 0; /* inside its own header: the next one would cover it */
+  width: 7px;
   height: 100%;
   cursor: col-resize;
   z-index: 1;
@@ -973,13 +966,6 @@ figure.jw-div > p:last-child:not(:only-child):not(:has(img)) {
   /* a tint over the cell, so a fill colour stays visible while selected */
   box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--ui-accent) 14%, transparent);
 }
-.jw-sheet-tools .jw-b {
-  font-weight: 700;
-}
-.jw-sheet-tools .jw-i {
-  font-style: italic;
-  font-family: Georgia, serif;
-}
 .jw-sheet-grid td.err {
   color: #b42318;
 }
@@ -1003,6 +989,8 @@ textarea.jw-cell-edit {
   display: block;
   field-sizing: content;
   resize: none;
+  white-space: pre;
+  overflow: hidden;
 }
 .jw-mini.on,
 .jw-sheetview .jw-mini.on {

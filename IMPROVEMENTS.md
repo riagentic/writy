@@ -91,6 +91,101 @@ change case · chart axis values / data labels · picture rotate / border · sha
 | 30 | Browser preview (Document ▸ In a browser, Ctrl+F2): the exact saved file in a sandboxed frame, light / dark browser                                                                  | ✅                                                       |
 | 31 | Ribbon: Document tab (saved in the file: page, look, colours, header/footer, how a browser opens it, info) vs UI tab (this app only: view, zoom, present, theme, your name, options) | ✅                                                       |
 
+## Batch 7 — the 1.0 audit (2026-12-22)
+
+Four independent audits plus hands-on use. Order: what loses work first, then what gives wrong results, then what annoys, then new features.
+
+### 7a — structure of the UI
+
+| # | Item                                                                                        | Status |
+| - | ------------------------------------------------------------------------------------------- | ------ |
+| 1 | Title bar: Save, Undo, Redo, Present and command search (Alt+Q) always at hand              | ✅     |
+| 2 | Narrow window: arrows at the ribbon's edges, nothing cut off without a sign                 | ✅     |
+| 3 | A blank document starts with normal text; UI tab is called View; exports are one group      | ✅     |
+| 4 | Sheet tools in a Sheet tab that opens with the sheet, instead of three rows inside the page | ✅     |
+
+### 7b — sheets
+
+| #  | Item                                                                                              | Status |
+| -- | ------------------------------------------------------------------------------------------------- | ------ |
+| 1  | 🐞 Arrow onto a sheet, then type: the whole sheet was replaced                                    | ✅     |
+| 2  | 🐞 One Ctrl+Z took back several cells                                                             | ✅     |
+| 3  | 🐞 A pasted copy of a sheet showed the first sheet's values                                       | ✅     |
+| 4  | 🐞 Sort: rows with their own sums were skipped; a total with `$` moved to the top                 | ✅     |
+| 5  | 🐞 AutoSum of a list that has a total doubled that total                                          | ✅     |
+| 6  | 🐞 Cut and paste changed the formulas that moved                                                  | ✅     |
+| 7  | 🐞 `B:B` and `2:2` did not follow inserted / deleted columns and rows                             | ✅     |
+| 8  | 🐞 Styling a long sheet froze the app                                                             | ✅     |
+| 9  | 🐞 Ctrl+S / F5 did nothing while a cell was being typed                                           | ✅     |
+| 10 | 🐞 Clicking a cell while typing in the formula bar saved a broken formula                         | ✅     |
+| 11 | 🐞 IME, AltGr and non-Latin keyboards in cells                                                    | ✅     |
+| 12 | 🐞 After a paste the cursor was at the bottom right; header count ignored row edits               | ✅     |
+| 13 | 🐞 Formats with `;`, charts of sheets named by a number, charts of deleted columns                | ✅     |
+| 14 | 🐞 Typing beside a large sheet lagged                                                             | ✅     |
+| 15 | Shift+click headers, double-click fits a column, Alt+Enter in a new cell, `sales!A1` = `Sales!A1` | ✅     |
+
+### 7c — text, pages, review
+
+| #  | Item                                                                                          | Status |
+| -- | --------------------------------------------------------------------------------------------- | ------ |
+| 1  | 🐞 Typing after a page break (line, contents …) at the document's end deleted it              | ⬜     |
+| 2  | 🐞 Text typed after tracking was switched off joined the tracked change beside it             | ⬜     |
+| 3  | 🐞 Clear formatting and the format painter changed tracked changes                            | ⬜     |
+| 4  | 🐞 IME and dead keys left junk while tracking                                                 | ⬜     |
+| 5  | 🐞 Cells pasted from Excel became a picture                                                   | ⬜     |
+| 6  | 🐞 Esc, then typing, replaced the paragraph                                                   | ⬜     |
+| 7  | 🐞 A footnote replaced the selected word; a deleted reference left its note                   | ⬜     |
+| 8  | 🐞 Backspace twice after a table emptied it                                                   | ⬜     |
+| 9  | 🐞 Resolve removed every comment at the caret                                                 | ⬜     |
+| 10 | 🐞 Enter dropped alignment, spacing, indent and the font                                      | ⬜     |
+| 11 | 🐞 Print broke pages elsewhere than the editor; blocks taller than a page ran over the margin | ⬜     |
+| 12 | 🐞 Undo took back the typing along with the autoformat                                        | ⬜     |
+| 13 | 🐞 Find missed curly quotes and hard spaces                                                   | ⬜     |
+| 14 | 🐞 Lists, titles, underline and strikethrough lost in a paste from Word / Google Docs         | ⬜     |
+| 15 | 🐞 Track changes: paste, cut, Enter and Replace all are not tracked                           | ⬜     |
+| 16 | 🐞 Copied text lost its line breaks, equations and sheets; copied HTML held the comments      | ⬜     |
+| 17 | 🐞 Formatting marks (¶) made a long document unusable (4 s per key)                           | ⬜     |
+| 18 | Enter after a ticked task; quote on / off; Arabic and Hebrew; delete from above into a table  | ⬜     |
+
+### 7d — new
+
+| # | Item                                                                 | Status |
+| - | -------------------------------------------------------------------- | ------ |
+| 1 | Spacing before / after, first-line indent; Title and Subtitle styles | ⬜     |
+| 2 | Change case (Shift+F3), insert date, symbol picker                   | ⬜     |
+| 3 | List styles, restart numbering                                       | ⬜     |
+| 4 | Slide numbers, slide layouts                                         | ⬜     |
+
+### 7e — work that must not get lost
+
+| #  | Item                                                                                             | Status |
+| -- | ------------------------------------------------------------------------------------------------ | ------ |
+| 1  | 🐞 Text being typed in a cell, the formula bar or a shape: no save, no unsaved mark, no recovery | ⬜     |
+| 2  | 🐞 Reopened within 3 minutes of a crash: no offer to restore                                     | ⬜     |
+| 3  | 🐞 Typing without a pause was not backed up for up to a minute                                   | ⬜     |
+| 4  | 🐞 The source pane replaced what was just typed in the page                                      | ⬜     |
+| 5  | 🐞 Files attached as a link, or used in raw HTML and styles, were missing from the saved file    | ⬜     |
+| 6  | 🐞 A picture copied into another document was lost                                               | ⬜     |
+| 7  | 🐞 A deleted attachment stayed inside the saved file                                             | ⬜     |
+| 8  | 🐞 Discarding the draft of a window that is still open ended its protection                      | ⬜     |
+| 9  | 🐞 A read-only file was replaced without a question; an export could destroy the one before it   | ⬜     |
+| 10 | 🐞 Pasted HTML could make Save fail; a page's styles could hide the app; a PDF could hang import | ⬜     |
+
+### 7f — files in and out
+
+| #  | Item                                                                                            | Status |
+| -- | ----------------------------------------------------------------------------------------------- | ------ |
+| 1  | 🐞 A line break after inline code, and the gap between two codes, were lost on save             | ⬜     |
+| 2  | 🐞 Word pictures whose description has an empty line were lost                                  | ⬜     |
+| 3  | 🐞 A backtick in a comment emptied its table row                                                | ⬜     |
+| 4  | 🐞 Second definition, second caption picture, column alignment without a header: lost           | ⬜     |
+| 5  | 🐞 Attachment data was written unescaped (a hostile file could add content to the page)         | ⬜     |
+| 6  | 🐞 Word: numbering restarts, footnote links, page breaks, headers in controls, paragraph styles | ⬜     |
+| 7  | 🐞 Word: comments, symbols, bookmarks, right-to-left, hidden text                               | ⬜     |
+| 8  | 🐞 OpenDocument numbering and tracked changes; HTML entities; Markdown bold                     | ⬜     |
+| 9  | 🐞 Zip bombs and very slow inputs                                                               | ⬜     |
+| 10 | Word export without LibreOffice                                                                 | ⬜     |
+
 Later / large: TOC page numbers, footnotes at the page bottom, heading numbering, ruler, picture crop, text columns, .pptx / .odp, native Save dialog (needs aio
 `pickSave`).
 

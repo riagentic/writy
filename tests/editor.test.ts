@@ -33,6 +33,7 @@ const F = await import("../src/editor/find.ts");
 const { setTracking, trackPlugin } = await import("../src/editor/track.ts");
 const { nodeViews } = await import("../src/editor/views.ts");
 const { recompute } = await import("../src/editor/store.ts");
+const { activeSheet } = await import("../src/editor/sheetview.ts");
 
 const parse = (s: string) => toPM(core.djotParse(s));
 const src = (v: any): string => core.djotWrite(fromPM(v.state.doc)).trim();
@@ -249,21 +250,27 @@ const grid = (v: any) => {
   const td = (r: number, c: number) => t.querySelector(`td[data-r="${r}"][data-c="${c}"]`);
   const fire = (ty: string, el: any) => el.dispatchEvent(new win.MouseEvent(ty, { bubbles: true, cancelable: true, button: 0 }));
   const click = (r: number, c: number) => (fire("mousedown", td(r, c)), fire("mouseup", td(r, c)));
-  const press = (k: string) => (t.querySelector("input") ?? t).onkeydown(new win.KeyboardEvent("keydown", { key: k }));
-  const button = (label: string) => [...v.dom.querySelectorAll("button")].find((b: any) => b.textContent === label).onclick();
+  const press = (k: string) => (t.querySelector("textarea") ?? t).onkeydown(new win.KeyboardEvent("keydown", { key: k }));
   const clip: Record<string, string> = {};
   const clipboard = (ty: string) =>
     t["on" + ty](
       Object.assign(new win.Event(ty), { clipboardData: { setData: (k: string, x: string) => (clip[k] = x), getData: (k: string) => clip[k] ?? "" } }),
     );
-  return { t, td, fire, click, press, button, clipboard };
+  return { t, td, fire, click, press, clipboard };
+};
+/** The ribbon's tools for the sheet of `v` (what is being typed is saved first). */
+const tools = (v: any): any => {
+  v.dom.querySelector(".jw-sheet-grid").dispatchEvent(new win.FocusEvent("focusin", { bubbles: true }));
+  const { sheet } = activeSheet.peek()!;
+  sheet.act(() => {});
+  return sheet;
 };
 on("sheet: a click on another cell saves the edit", SHEET, (v) => {
   const s = grid(v);
   s.click(1, 0);
   s.press("9");
   s.click(2, 1);
-  assertEquals([rows(v)[1][0], s.t.querySelectorAll("input").length], ["9", 0]);
+  assertEquals([rows(v)[1][0], s.t.querySelectorAll("textarea").length], ["9", 0]);
   s.press("5");
   s.press("Enter");
   assertEquals(rows(v)[2][1], "5", "the clicked cell has the cursor");
@@ -272,10 +279,10 @@ on("sheet: a double click in the editor keeps the edit", SHEET, (v) => {
   const s = grid(v);
   s.click(1, 0);
   s.press("9");
-  const inp = s.t.querySelector("input");
+  const inp = s.t.querySelector("textarea");
   inp.value = "hello world";
   s.fire("dblclick", inp);
-  assert(s.t.querySelector("input") === inp);
+  assert(s.t.querySelector("textarea") === inp);
   s.press("Enter");
   assertEquals(rows(v)[1][0], "hello world");
 });
@@ -284,22 +291,22 @@ on("sheet: Escape puts the cell back", SHEET, (v) => {
   s.click(1, 0);
   s.press("9");
   s.press("Escape");
-  assertEquals([s.td(1, 0).textContent, s.t.querySelectorAll("input").length], ["3", 0]);
+  assertEquals([s.td(1, 0).textContent, s.t.querySelectorAll("textarea").length], ["3", 0]);
 });
 on("sheet: sorting while typing saves first", SHEET, (v) => {
   const s = grid(v);
   s.click(1, 0);
   s.press("9");
-  s.button("A→Z");
+  tools(v).sort(1);
   assertEquals(rows(v).map((r: string[]) => r[0]), ["a", "1", "2", "9"]);
-  assertEquals(s.t.querySelectorAll("input").length, 0);
+  assertEquals(s.t.querySelectorAll("textarea").length, 0);
 });
 on("sheet: clicking a cell while typing a formula still types its reference", SHEET, (v) => {
   const s = grid(v);
   s.click(2, 1);
   s.press("=");
   s.click(1, 0);
-  assertEquals(s.t.querySelector("input").value, "=A2");
+  assertEquals(s.t.querySelector("textarea").value, "=A2");
 });
 on("sheet: a formula pasted into a range moves per cell", SHEET, (v) => {
   const s = grid(v);
@@ -312,7 +319,7 @@ on("sheet: a formula pasted into a range moves per cell", SHEET, (v) => {
   assertEquals(rows(v).map((r: string[]) => r[1]), ["b", "=A2*2", "=A3*2", "=A4*2"]);
 });
 on("sheet: formatted numbers sort as numbers", '{#S fmt="A:#,##0.00 \\"€\\""}\n``` =sheet\n| a    |\n|------|\n| 1500 |\n| 900  |\n| -5   |\n```', (v) => {
-  grid(v).button("A→Z");
+  tools(v).sort(1);
   assertEquals(rows(v).flat(), ["a", "-5", "900", "1500"]);
 });
 
@@ -393,20 +400,16 @@ on(
   (v) => {
     const s = grid(v);
     s.click(1, 0);
-    const pick = (label: string) => {
-      const p = v.dom.querySelector(`[aria-label="${label}"]`);
-      p.value = "";
-      p.onchange();
-      return p;
-    };
-    assertEquals([pick("Number format").value, pick("Cell fill").value], ["", ""]);
-    s.button("Wrap");
+    tools(v).setFormat("");
+    tools(v).restyle({ bg: null });
+    assertEquals([activeSheet.peek()?.format, activeSheet.peek()?.style.bg], ["", undefined], "the Sheet tab shows it");
+    tools(v).toggle("wr");
     const { fmt, a } = v.state.doc.firstChild.attrs;
     assertEquals([fmt, a.cells], ["A:0.00;A2:General", "A:bg=#fff3a3 wr;A2:bg=none wr=0"]);
     recompute(v.state.doc);
     assertEquals([s.td(1, 0).textContent, s.td(1, 0).style.background, s.td(2, 0).textContent], ["80", "", "15.00"]);
     assertEquals(src(v).includes("A2:General"), true, "saved");
-    pick("Number format");
+    tools(v).setFormat("");
     assertEquals(v.state.doc.firstChild.attrs.fmt, "A:0.00;A2:General");
   },
 );

@@ -13,6 +13,10 @@ export const colLetters = (i: number): string => {
 const ONE = "((?:'[^']+'|[\\p{L}_][\\p{L}\\p{N}_]*)!)?(\\$?)([A-Za-z]{1,3})(\\$?)(\\d{1,7})(?![\\p{L}\\p{N}_(!])";
 const REF = new RegExp(`(?<![\\p{L}\\p{N}_.$])${ONE}(?::${ONE})?`, "gu");
 
+// a whole column or row range: B:B, $A:C, 2:2, S!A:A
+const WHOLE =
+  /(?<![\p{L}\p{N}_.$:!])((?:'[^']+'|[\p{L}_][\p{L}\p{N}_]*)!)?(?:(\$?)([A-Za-z]{1,3}):(\$?)([A-Za-z]{1,3})|(\$?)(\d{1,7}):(\$?)(\d{1,7}))(?![\p{L}\p{N}_(!:$])/gu;
+
 type Ref = { sheet: string | null; absC: boolean; col: number; absR: boolean; row: number };
 const unq = (s: string) => s.replace(/^'|'$/g, "");
 const refOf = (sh: string | undefined, ac: string, c: string, ar: string, r: string): Ref => ({
@@ -22,9 +26,9 @@ const refOf = (sh: string | undefined, ac: string, c: string, ar: string, r: str
   absR: !!ar,
   row: +r - 1,
 });
+const prefix = (sheet: string | null): string => sheet === null ? "" : /^[\p{L}_][\p{L}\p{N}_]*$/u.test(sheet) ? `${sheet}!` : `'${sheet}'!`;
 const write = (r: Ref, named: boolean): string => {
-  const name = !named || r.sheet === null ? "" : /^[\p{L}_][\p{L}\p{N}_]*$/u.test(r.sheet) ? `${r.sheet}!` : `'${r.sheet}'!`;
-  return `${name}${r.absC ? "$" : ""}${colLetters(r.col)}${r.absR ? "$" : ""}${r.row + 1}`;
+  return `${named ? prefix(r.sheet) : ""}${r.absC ? "$" : ""}${colLetters(r.col)}${r.absR ? "$" : ""}${r.row + 1}`;
 };
 
 /** Rewrite every reference outside string literals. `f` returns the new ref, or null for #REF!; a range's ends see each other (`other`). */
@@ -43,6 +47,20 @@ function mapRefs(formula: string, f: (r: Ref, inRange: "start" | "end" | null, o
       b.sheet ??= a.sheet; // in S!A1:B2 the end is on S too
       const x = f(a, "start", b), y = f(b, "end", a);
       return x && y ? `${write(x, true)}:${write(y, !!sh2)}` : "#REF!";
+    }).replace(WHOLE, (_m, sh, ac, c, ac2, c2, ar, r, ar2, r2) => {
+      // the side it has no end on is Infinity: no edit reaches it
+      const end = (abs: string, col?: string, row?: string): Ref => ({
+        sheet: sh ? unq(sh.slice(0, -1)) : null,
+        absC: col === undefined || !!abs,
+        col: col === undefined ? Infinity : colIndex(col),
+        absR: row === undefined || !!abs,
+        row: row === undefined ? Infinity : +row - 1,
+      });
+      const a = end(ac ?? ar, c, r), b = end(ac2 ?? ar2, c2, r2);
+      const x = f(a, "start", b), y = f(b, "end", a);
+      if (!x || !y) return "#REF!";
+      const side = (z: Ref) => c === undefined ? `${z.absR ? "$" : ""}${z.row + 1}` : `${z.absC ? "$" : ""}${colLetters(z.col)}`;
+      return `${prefix(x.sheet)}${side(x)}:${side(y)}`;
     });
   }).join("");
 }
@@ -88,11 +106,22 @@ export function renameRefs(formula: string, from: string, to: string): string {
   return mapRefs(formula, (r) => (r.sheet === from ? { ...r, sheet: to } : r));
 }
 
-/** A `Sheet!A1:B2` / `A1` reference string (charts, live values) under the same edits. */
-export function shiftRange(range: string, home: string, edit: Edit): string {
+/** Sheet names typed in another case (`sales!A1`) as the sheets are called. */
+export const matchSheets = (formula: string, ids: string[]): string =>
+  mapRefs(
+    formula,
+    (r) => ({ ...r, sheet: r.sheet === null || ids.includes(r.sheet) ? r.sheet : ids.find((i) => i.toLowerCase() === r.sheet!.toLowerCase()) ?? r.sheet }),
+  );
+
+/** Does a formula in 0-based row `r` add up rows above it (a totals row)? Sums along its own row do not count. */
+export const isTotal = (formula: string, r: number): boolean =>
+  formula.startsWith("=") && [...formula.matchAll(/\$?[A-Za-z]{1,3}\$?(\d{1,7}):\$?[A-Za-z]{1,3}\$?(\d{1,7})/g)].some((m) => +m[1] < +m[2] && +m[2] <= r);
+
+/** A `Sheet!A1:B2` / `A1` reference string (charts, live values) under the same edits; `#REF!` when its cells are gone. */
+export const shiftRange = (range: string, home: string, edit: Edit): string => {
   const out = shiftRefs(`=${range}`, home, edit).slice(1);
-  return out.includes("#REF!") ? range : out;
-}
+  return out.includes("#REF!") ? "#REF!" : out;
+};
 
 /** F4 cycle, as [$column, $row]: A1 → $A$1 → A$1 → $A1 → A1. */
 const LOCKS: [boolean, boolean][] = [[false, false], [true, true], [false, true], [true, false]];
